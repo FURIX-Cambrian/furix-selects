@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/icon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=v311">
+<link rel="stylesheet" href="styles.css?v=v312">
 </head>
 <body>
 <div class="app no-library" id="app" data-view="grid">
@@ -781,11 +781,7 @@
     </div>
     <footer class="modal-foot">
       <span class="foot-hint" id="collide-hint">覆盖会直接替换目标文件夹里的同名文件</span>
-      <div class="foot-actions">
-        <button class="text-btn" id="collide-cancel" type="button">取消导出</button>
-        <button class="btn btn-ghost" id="collide-suffix" type="button">另存为副本</button>
-        <button class="btn btn-primary" id="collide-overwrite" type="button">覆盖同名文件</button>
-      </div>
+      <div class="foot-actions" id="collide-actions"></div>
     </footer>
   </div>
 </div>
@@ -926,7 +922,7 @@
       </section>
     </div>
     <footer class="modal-foot">
-      <span class="foot-hint">FURIX SELECTS · v3.11 · 本地优先的选片工作流</span>
+      <span class="foot-hint">FURIX SELECTS · v3.12 · 本地优先的选片工作流</span>
       <div class="foot-actions"><button class="btn btn-primary" id="help-ok" type="button">开始选片</button></div>
     </footer>
   </div>
@@ -1102,7 +1098,17 @@
       </div>
       <div class="field return-options">
         <label class="check"><input type="checkbox" id="return-jpg"><span class="check-box"></span><span class="check-text">同时复制 JPG（默认只复制 RAW）</span></label>
-      </div>      <div class="return-rows" id="return-rows"></div>
+      </div>
+      <div class="field">
+        <div class="field-head"><span class="field-label">重复项</span><span class="field-note">选图集里已经有的同名文件</span></div>
+        <div class="seg seg-wide" id="return-dup" role="group" aria-label="重复项处理">
+          <button type="button" data-dup="ask" class="is-active">每次问我</button>
+          <button type="button" data-dup="skip">跳过</button>
+          <button type="button" data-dup="overwrite">覆盖</button>
+          <button type="button" data-dup="suffix">另存副本</button>
+        </div>
+      </div>
+      <div class="return-rows" id="return-rows"></div>
     </div>
     <footer class="modal-foot">
       <span class="foot-hint" id="return-summary">—</span>
@@ -1316,7 +1322,7 @@
 <input type="file" id="file-input" webkitdirectory multiple hidden>
 <input type="file" id="json-input" accept="application/json,.json" hidden>
 
-<script src="js/core.js?v=v311"></script>
-<script src="js/app.js?v=v311"></script>
+<script src="js/core.js?v=v312"></script>
+<script src="js/app.js?v=v312"></script>
 </body>
 </html>

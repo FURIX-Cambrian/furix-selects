@@ -40,6 +40,18 @@ push.ps1 / 推送更新.cmd           一键提交并推送到 GitHub（Windows 
 使用说明.md            完整文档（含版本历史）
 ```
 
+## 自检（冒烟测试）
+
+改完代码跑一遍，30 秒左右，覆盖启动、首页、导出弹窗布局、水印比例、回传控件、HTML 与版本号一致性：
+
+```bash
+python tests/smoke.py          # 全部
+python tests/smoke.py hub      # 单个用例
+python tests/smoke.py --list   # 列出用例
+```
+
+只依赖本机 Chrome/Edge 和 Python，不需要 node。
+
 ## 更新到 GitHub
 
 改完文件后双击 `推送更新.cmd`：它会列出改动、问一句说明、提交并推送，认证已经存在系统凭据里，不用再登录。
@@ -52,7 +64,7 @@ git add -A && git commit -m "改了什么" && git push
 
 ## 版本
 
-当前 **v3.11**。完整历史见 `使用说明.md` 末尾。
+当前 **v3.12**。完整历史见 `使用说明.md` 末尾。
 
 ## 说明
 

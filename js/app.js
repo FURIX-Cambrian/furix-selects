@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    FURIX SELECTS — application
    ============================================================ */
 
@@ -370,6 +370,7 @@ const RECENT_HUB_MAX = 5;
     returnRows: $("#return-rows"),
     returnSummary: $("#return-summary"),
     returnJpg: $("#return-jpg"),
+    returnDup: $("#return-dup"),
     returnProgress: $("#return-progress"),
     returnSpinner: $("#return-spinner"),
     returnIcon: $("#return-icon"),
@@ -407,8 +408,6 @@ const RECENT_HUB_MAX = 5;
     collideText: $("#collide-text"),
     collideSample: $("#collide-sample"),
     collideHint: $("#collide-hint"),
-    collideOverwrite: $("#collide-overwrite"),
-    collideSuffix: $("#collide-suffix"),
     collideCancel: $("#collide-cancel"),
     exportCancel: $("#export-cancel"),
     exportGo: $("#export-go"),
@@ -2076,7 +2075,7 @@ const RECENT_HUB_MAX = 5;
     el.peBar.style.width = "100%";
     if (cancelled) {
       el.peProgressTitle.textContent = "已停止导出";
-      el.peProgressSub.textContent = "已写入 " + written + " / " + total + " 个文件。";
+      el.peProgressSub.textContent = "已写入 " + written + " / " + total + " 个文件" + (skippedDup ? "，跳过 " + skippedDup + " 个" : "") + "。";
       toast("已停止导出，已写入 " + written + " 个文件。", "error", 3800);
     } else if (!written) {
       el.peProgressTitle.textContent = "导出失败";
@@ -2429,7 +2428,8 @@ const RECENT_HUB_MAX = 5;
         '<textarea class="return-input" rows="2" spellcheck="false" placeholder="例如 034, 9034, PANA9034, 9038-9042"></textarea>' +
         '<div class="return-info">未粘贴内容</div>' +
         '<div class="return-amb" hidden></div>';
-      row.querySelector(".return-input").value = record && record.raw ? record.raw : "";
+      // 重新打开时输入框保持空的：上次的编号只留在状态行里提示，避免手滑重复导入
+      row.querySelector(".return-input").value = "";
       el.returnRows.appendChild(row);
     }
   }
@@ -2645,6 +2645,11 @@ const RECENT_HUB_MAX = 5;
     }
     returns.busy = false;
     returns.cancel = false;
+    if (el.returnDup) {
+      $$("#return-dup button").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.dup === "ask");
+      });
+    }
     renderReturnRows();
     resetReturnProgress();
     el.returnsModal.hidden = false;
@@ -2664,6 +2669,107 @@ const RECENT_HUB_MAX = 5;
     document.body.classList.remove("modal-open");
   }
 
+  /* 重复项处理：策略 + 目录扫描 + 命名 */
+  function returnDupPolicy() {
+    const btn = el.returnDup ? el.returnDup.querySelector("button.is-active") : null;
+    const value = btn ? btn.dataset.dup : "ask";
+    return ["ask", "skip", "overwrite", "suffix"].includes(value) ? value : "ask";
+  }
+
+  async function readDirNames(dir) {
+    const set = new Set();
+    if (!dir) return set;
+    try {
+      for await (const entry of dir.values()) {
+        if (entry && entry.kind === "file") set.add(nfc(entry.name).toLowerCase());
+      }
+    } catch (err) {
+      /* 读不到就当空 */
+    }
+    return set;
+  }
+
+  // 给某个客户列出将要写入的文件名（去重后）
+  function plannedReturnNames(item, withJpg) {
+    const names = new Set();
+    for (const photo of item.matched) {
+      if (photo.rawFile) names.add(nfc(photo.rawFile.name));
+      if (withJpg && photo.jpgFile) names.add(nfc(photo.jpgFile.name));
+    }
+    return Array.from(names);
+  }
+
+  // 按策略决定最终文件名：返回 null 表示跳过
+  function resolveReturnName(fileName, used, policy, existing) {
+    const clean = F.sanitizeFileName(fileName, "photo");
+    const base = F.baseName(clean);
+    const ext = clean.slice(base.length);
+    const lower = clean.toLowerCase();
+    let candidate = clean;
+    const inRun = used.has(lower);
+    const onDisk = existing.has(lower);
+    if (!inRun && !onDisk) {
+      used.add(lower);
+      return candidate;
+    }
+    if (!inRun && onDisk) {
+      if (policy === "overwrite") {
+        used.add(lower);
+        return candidate;
+      }
+      if (policy === "skip") return null;
+    }
+    let n = 2;
+    while (used.has(candidate.toLowerCase()) || existing.has(candidate.toLowerCase())) {
+      candidate = base + "-" + n + ext;
+      n += 1;
+      if (n > 9999) throw new Error("无法生成不重复的文件名");
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
+  }
+
+  // 写入前扫一遍冲突；ask 策略会弹确认框。返回最终策略，null 表示取消
+  async function resolveReturnPolicy(plan, root, withJpg) {
+    const policy = returnDupPolicy();
+    if (policy !== "ask") return policy;
+    const conflicts = [];
+    for (const item of plan) {
+      const folder = item.client.folder || item.client.name;
+      let dir = null;
+      try {
+        const clientDir = await root.getDirectoryHandle(folder);
+        dir = await clientDir.getDirectoryHandle("选图集");
+      } catch (err) {
+        continue;
+      }
+      const existing = await readDirNames(dir);
+      for (const name of plannedReturnNames(item, withJpg)) {
+        if (existing.has(name.toLowerCase())) conflicts.push(item.client.name + " / " + name);
+      }
+    }
+    if (!conflicts.length) return "suffix";
+    const list = conflicts.slice(0, 6).join("\n");
+    const choice = await askConflictDialog({
+      title: "重复导入",
+      text:
+        "选图集里已经有 " +
+        conflicts.length +
+        " 个同名文件，说明这一批导入过。要怎么处理？",
+      sample:
+        conflicts.length > 6 ? list + "\n…还有 " + (conflicts.length - 6) + " 个" : list,
+      hint: "跳过＝保留原有文件；覆盖＝用这次的替换；另存副本＝加 -2、-3",
+      actions: [
+        { key: "cancel", label: "取消", text: true },
+        { key: "skip", label: "跳过重复" },
+        { key: "suffix", label: "另存副本" },
+        { key: "overwrite", label: "覆盖", primary: true }
+      ]
+    });
+    if (choice === "cancel") return null;
+    return ["skip", "suffix", "overwrite"].includes(choice) ? choice : "suffix";
+  }
+
   async function runReturns() {
     if (returns.busy || !state.project) return;
     const plan = returnPlan().filter((item) => item.files && item.client);
@@ -2677,6 +2783,14 @@ const RECENT_HUB_MAX = 5;
       return;
     }
     const withJpg = el.returnJpg.checked;
+    // 先按策略决定重复项怎么处理；ask 且有冲突时弹确认框
+    const dupPolicy = await resolveReturnPolicy(plan, root, withJpg);
+    if (!dupPolicy) {
+      el.returnsStart.disabled = false;
+      return;
+    }
+    let skippedDup = 0;
+    let overwritten = 0;
     const total = plan.reduce((sum, item) => sum + item.files, 0);
     const failures = [];
     const noRaw = [];
@@ -2718,6 +2832,7 @@ const RECENT_HUB_MAX = 5;
           continue;
         }
         const used = new Set();
+        const existing = await readDirNames(dir);
         let copiedRaw = 0;
         for (const photo of item.matched) {
           if (returns.cancel) break;
@@ -2729,9 +2844,20 @@ const RECENT_HUB_MAX = 5;
             if (returns.cancel) break;
             index += 1;
             try {
-              const name = await uniqueName(dir, file.name, used, "");
+              const name = resolveReturnName(file.name, used, dupPolicy, existing);
+              if (!name) {
+                skippedDup += 1;
+                setReturnProgress(
+                  index / Math.max(1, total) * 0.98,
+                  index + " / " + total + " · " + item.client.name + " · 跳过已有 " + file.name
+                );
+                continue;
+              }
+              const existed = existing.has(name.toLowerCase());
               await writeBlob(dir, name, file);
+              existing.add(name.toLowerCase());
               written += 1;
+              if (existed) overwritten += 1;
               if (photo.rawFile === file) copiedRaw += 1;
             } catch (err) {
               failures.push(file.name + "：" + (err && err.message ? err.message : err));
@@ -2757,6 +2883,7 @@ const RECENT_HUB_MAX = 5;
           fallback: item.fallback,
           files: item.files,
           rawCopied: copiedRaw,
+          dupPolicy: dupPolicy,
           at: Date.now()
         };
         invalidateReturns();
@@ -2780,7 +2907,7 @@ const RECENT_HUB_MAX = 5;
 
     if (cancelled) {
       el.returnProgressTitle.textContent = "已停止写入";
-      el.returnProgressSub.textContent = "已写入 " + written + " / " + total + " 个文件。";
+      el.returnProgressSub.textContent = "已写入 " + written + " / " + total + " 个文件" + (skippedDup ? "，跳过 " + skippedDup + " 个" : "") + "。";
       toast("已停止写入，已写入 " + written + " 个文件。", "error", 3800);
     } else if (!written) {
       el.returnProgressTitle.textContent = "写入失败";
@@ -2793,9 +2920,19 @@ const RECENT_HUB_MAX = 5;
         " 个文件 · " +
         plan.length +
         " 个客户 · 客户文件夹/选图集/" +
+        (skippedDup ? " · 跳过已有 " + skippedDup + " 个" : "") +
+        (overwritten ? " · 覆盖 " + overwritten + " 个" : "") +
         (noRaw.length ? " · " + noRaw.length + " 张没有 RAW" : "") +
         (failures.length ? " · " + failures.length + " 个失败：" + failures.slice(0, 2).join(" · ") : "");
-      toast("已写入 " + written + " 个文件到 选图集。", "success", 4000);
+      toast(
+        "已写入 " +
+          written +
+          " 个文件到 选图集" +
+          (skippedDup ? "，跳过 " + skippedDup + " 个已有文件" : "") +
+          "。",
+        "success",
+        4000
+      );
     }
 
     renderClientList();
@@ -8758,39 +8895,82 @@ const RECENT_HUB_MAX = 5;
     return !!(state.folderName && dest.name === state.folderName);
   }
 
-  function askCollision(conflicts, sameFolder) {
+  // 通用冲突确认框：标题、正文、按钮都由调用方决定
+  function askConflictDialog(options) {
+    const opts = options || {};
+    const actions = Array.isArray(opts.actions) ? opts.actions : [];
     return new Promise((resolve) => {
-      const list = conflicts.slice(0, 6).join("\n");
-      el.collideText.textContent =
-        "目标文件夹里已经有 " +
-        conflicts.length +
-        " 个同名文件。覆盖会直接替换它们，另存为副本会加 -2、-3 编号。";
-      el.collideSample.textContent =
-        conflicts.length > 6 ? list + "\n…还有 " + (conflicts.length - 6) + " 个" : list;
-      el.collideHint.textContent = sameFolder
-        ? "这是原图所在的文件夹，覆盖会改动原图"
-        : "覆盖会直接替换同名文件";
-      el.collideHint.classList.toggle("is-danger", sameFolder);
+      const titleEl = $("#collide-title");
+      const textEl = $("#collide-text");
+      const sampleEl = $("#collide-sample");
+      const hintEl = $("#collide-hint");
+      const actionsEl = $("#collide-actions");
+      if (titleEl) titleEl.textContent = opts.title || "同名文件";
+      if (textEl) textEl.textContent = opts.text || "";
+      if (sampleEl) sampleEl.textContent = opts.sample || "";
+      if (hintEl) {
+        hintEl.textContent = opts.hint || "";
+        hintEl.classList.toggle("is-danger", !!opts.danger);
+      }
+      if (actionsEl) {
+        actionsEl.innerHTML = actions
+          .map(
+            (a) =>
+              '<button type="button" data-key="' +
+              F.escapeHtml(a.key) +
+              '" class="' +
+              (a.primary ? "btn btn-primary" : a.text ? "text-btn" : "btn btn-ghost") +
+              '">' +
+              F.escapeHtml(a.label) +
+              "</button>"
+          )
+          .join("");
+      }
       el.collideModal.hidden = false;
       const finish = (value) => {
         el.collideModal.hidden = true;
-        el.collideOverwrite.removeEventListener("click", onOverwrite);
-        el.collideSuffix.removeEventListener("click", onSuffix);
-        el.collideCancel.removeEventListener("click", onCancel);
+        if (actionsEl) {
+          actionsEl.innerHTML = "";
+          actionsEl.removeEventListener("click", onClick);
+        }
         el.collideModal.removeEventListener("click", onBackdrop);
         resolve(value);
       };
-      const onOverwrite = () => finish("overwrite");
-      const onSuffix = () => finish("suffix");
-      const onCancel = () => finish("cancel");
+      const onClick = (event) => {
+        const btn = event.target.closest("button[data-key]");
+        if (!btn) return;
+        finish(btn.dataset.key);
+      };
       const onBackdrop = (event) => {
         if (event.target === el.collideModal) finish("cancel");
       };
-      el.collideOverwrite.addEventListener("click", onOverwrite);
-      el.collideSuffix.addEventListener("click", onSuffix);
-      el.collideCancel.addEventListener("click", onCancel);
+      if (actionsEl) actionsEl.addEventListener("click", onClick);
       el.collideModal.addEventListener("click", onBackdrop);
-      requestAnimationFrame(() => el.collideSuffix.focus({ preventScroll: true }));
+      const first = actionsEl && actionsEl.querySelector("button");
+      requestAnimationFrame(() => {
+        if (first) first.focus({ preventScroll: true });
+      });
+    });
+  }
+
+  // 导出用：同名文件确认
+  function askCollision(conflicts, sameFolder) {
+    const list = conflicts.slice(0, 6).join("\n");
+    return askConflictDialog({
+      title: "同名文件",
+      text:
+        "目标文件夹里已经有 " +
+        conflicts.length +
+        " 个同名文件。覆盖会直接替换它们，另存为副本会加 -2、-3 编号。",
+      sample:
+        conflicts.length > 6 ? list + "\n…还有 " + (conflicts.length - 6) + " 个" : list,
+      hint: sameFolder ? "这是原图所在的文件夹，覆盖会改动原图" : "覆盖会直接替换同名文件",
+      danger: !!sameFolder,
+      actions: [
+        { key: "cancel", label: "取消导出", text: true },
+        { key: "suffix", label: "另存为副本" },
+        { key: "overwrite", label: "覆盖同名文件", primary: true }
+      ]
     });
   }
 
@@ -9772,6 +9952,15 @@ const RECENT_HUB_MAX = 5;
     });
     el.returnsStart.addEventListener("click", runReturns);
     el.returnJpg.addEventListener("change", updateReturnSummaries);
+    if (el.returnDup) {
+      el.returnDup.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-dup]");
+        if (!btn) return;
+        $$("#return-dup button").forEach((item) => {
+          item.classList.toggle("is-active", item === btn);
+        });
+      });
+    }
     el.returnRows.addEventListener("input", updateReturnSummaries);
     el.returnRows.addEventListener("click", (event) => {
       const chip = event.target.closest(".rt-chip");

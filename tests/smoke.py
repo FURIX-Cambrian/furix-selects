@@ -1,0 +1,209 @@
+﻿#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""FURIX 选片台 · 冒烟测试
+
+不依赖 node。只用 python + 本机 Chrome/Edge：
+  1. 起一个只监听 127.0.0.1 的静态服务（测试用）
+  2. 用无头浏览器打开 tests/probe.html?case=xxx 跑真实界面
+  3. 把结果收回来做断言
+
+用法：
+  python tests/smoke.py            # 全部用例
+  python tests/smoke.py hub export # 只跑指定用例
+  python tests/smoke.py --list     # 列出用例
+
+退出码：0 全通，1 有失败。
+"""
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+BROWSER_CANDIDATES = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+]
+
+BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "returnsUi"]
+
+
+def find_browser():
+    for path in BROWSER_CANDIDATES:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def free_port():
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+
+def serve(port):
+    handler = lambda *a, **kw: QuietHandler(*a, directory=ROOT, **kw)  # noqa: E731
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd
+
+
+def run_browser_case(browser, port, case, timeout=90):
+    profile = tempfile.mkdtemp(prefix="furix-smoke-")
+    url = "http://127.0.0.1:%d/tests/probe.html?case=%s" % (port, case)
+    cmd = [
+        browser,
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--no-first-run",
+        "--window-size=1360,900",
+        "--virtual-time-budget=25000",
+        "--user-data-dir=" + profile,
+        "--dump-dom",
+        url,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        dom = proc.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return {"case": case, "ok": False, "checks": [{"label": "浏览器超时", "pass": False}]}
+    match = re.search(r'<pre id="out">PROBE:(\{.*?\})</pre>', dom, re.S)
+    if not match:
+        tail = re.sub(r"\s+", " ", dom[-400:])
+        return {
+            "case": case,
+            "ok": False,
+            "checks": [{"label": "探针没有输出结果", "pass": False, "extra": tail}],
+        }
+    return json.loads(match.group(1))
+
+
+def static_checks():
+    """不用浏览器的检查：HTML 合法性、版本号一致性、关键 id 不重复。"""
+    checks = []
+
+    def add(label, passed, extra=None):
+        checks.append({"label": label, "pass": bool(passed), "extra": extra})
+
+    index_path = os.path.join(ROOT, "index.html")
+    html = open(index_path, encoding="utf-8").read()
+
+    ids = re.findall(r'\bid="([^"]+)"', html)
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    add("index.html 无重复 id", not dup, dup)
+
+    # 标签闭合（粗略但够用：div 计数 + 常见块级标签配对）
+    opens = len(re.findall(r"<div\b", html))
+    closes = len(re.findall(r"</div>", html))
+    add("div 开合数量一致", opens == closes, [opens, closes])
+
+    # 版本号三处一致
+    footer = re.search(r"FURIX SELECTS · (v[\d.]+) ·", html)
+    doc = open(os.path.join(ROOT, "使用说明.md"), encoding="utf-8").read()
+    readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    doc_ver = re.search(r"当前版本：\*\*(v[\d.]+)\*\*", doc)
+    readme_ver = re.search(r"当前 \*\*(v[\d.]+)\*\*", readme)
+    add(
+        "index / 使用说明 / README 版本一致",
+        footer and doc_ver and readme_ver and footer.group(1) == doc_ver.group(1) == readme_ver.group(1),
+        [footer and footer.group(1), doc_ver and doc_ver.group(1), readme_ver and readme_ver.group(1)],
+    )
+
+    # 资源引用带版本号（避免缓存旧文件）
+    add(
+        "css/js 都带 ?v= 版本号",
+        len(re.findall(r'(?:styles\.css|js/core\.js|js/app\.js)\?v=', html)) == 3,
+    )
+
+    # 品牌素材在位
+    for name in ["icon.svg", "word.svg", "icon-circle.svg", "icon.ico"]:
+        add("assets/%s 存在" % name, os.path.isfile(os.path.join(ROOT, "assets", name)))
+
+    # 图标资源被 index 引用
+    add("favicon 引用真实图标", 'href="assets/icon.svg"' in html)
+
+    return {"case": "static", "ok": all(c["pass"] for c in checks), "checks": checks}
+
+
+def main(argv):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    if "--list" in argv:
+        print("浏览器用例：" + " ".join(BROWSER_CASES))
+        print("静态用例：static")
+        return 0
+
+    wanted = [a for a in argv if not a.startswith("-")]
+    browser = find_browser()
+    if not browser:
+        print("找不到 Chrome / Edge，无法跑浏览器用例。")
+        return 2
+    print("浏览器：" + browser)
+
+    port = free_port()
+    httpd = serve(port)
+    time.sleep(0.3)
+
+    results = []
+    try:
+        if not wanted or "static" in wanted:
+            results.append(static_checks())
+        for case in BROWSER_CASES:
+            if wanted and case not in wanted and "static" not in wanted:
+                if case not in wanted:
+                    continue
+            if wanted and "static" in wanted and case not in wanted:
+                continue
+            print("→ " + case + " … ", end="", flush=True)
+            res = run_browser_case(browser, port, case)
+            results.append(res)
+            print("PASS" if res.get("ok") else "FAIL")
+    finally:
+        httpd.shutdown()
+
+    total = 0
+    failed = 0
+    print("")
+    for res in results:
+        mark = "PASS" if res.get("ok") else "FAIL"
+        print("[%s] %s" % (mark, res.get("case")))
+        for check in res.get("checks", []):
+            total += 1
+            if not check.get("pass"):
+                failed += 1
+                extra = check.get("extra")
+                extra_txt = "" if extra is None else "  →  " + json.dumps(extra, ensure_ascii=False)[:300]
+                print("       × " + check.get("label", "?") + extra_txt)
+    passed = total - failed
+    print("")
+    print("%d 项检查：%d 通过，%d 失败" % (total, passed, failed))
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
