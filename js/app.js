@@ -2533,6 +2533,13 @@ const RECENT_HUB_MAX = 5;
       if (record && record.matched && record.matched.length) {
         bits.push("<b>已回传 " + record.matched.length + " 张</b>");
       }
+      if (record && Array.isArray(record.writtenNames) && record.writtenNames.length) {
+        bits.push(
+          '<button class="text-btn return-undo" type="button" data-undo="' +
+            F.escapeHtml(item.client.id) +
+            '">撤销上次导入</button>'
+        );
+      }
       status.innerHTML = bits.join(" · ") || "—";
 
       renderReturnAmbiguities(row, item);
@@ -2780,6 +2787,69 @@ const RECENT_HUB_MAX = 5;
     return ["skip", "suffix", "overwrite"].includes(choice) ? choice : "suffix";
   }
 
+  // 撤销上一次导入：只删那次真正写进去的文件，别的不碰
+  async function undoReturnImport(clientId) {
+    if (!state.project || !state.project.handle) return;
+    const client = clientById(clientId);
+    const record = state.returns[clientId];
+    if (!client || !record || !Array.isArray(record.writtenNames) || !record.writtenNames.length) {
+      toast("这个客户没有可撤销的导入记录。", "error", 3200);
+      return;
+    }
+    const names = record.writtenNames.slice();
+    const choice = await askConflictDialog({
+      title: "撤销上次导入",
+      text:
+        "从「" +
+        client.name +
+        " / 选图集」里删掉上次导入的 " +
+        names.length +
+        " 个文件。原始素材不受影响，随时可以重新导入。",
+      sample: names.slice(0, 6).join("\n") + (names.length > 6 ? "\n…还有 " + (names.length - 6) + " 个" : ""),
+      hint: "只删 选图集 里这批文件，不碰 成品集 和原片",
+      actions: [
+        { key: "cancel", label: "取消", text: true },
+        { key: "undo", label: "删除这些文件", primary: true }
+      ]
+    });
+    if (choice !== "undo") return;
+    let dir = null;
+    try {
+      const clientDir = await state.project.handle.getDirectoryHandle(client.folder || client.name);
+      dir = await clientDir.getDirectoryHandle("选图集");
+    } catch (err) {
+      toast("找不到 选图集 文件夹。", "error", 3600);
+      return;
+    }
+    let removed = 0;
+    const failed = [];
+    for (const name of names) {
+      try {
+        await dir.removeEntry(name);
+        removed += 1;
+      } catch (err) {
+        if (err && err.name === "NotFoundError") continue;
+        failed.push(name);
+      }
+    }
+    delete record.writtenNames;
+    record.undoneAt = Date.now();
+    record.undoneCount = removed;
+    invalidateReturns();
+    await saveProjectNow();
+    updateReturnSummaries();
+    renderClientList();
+    toast(
+      "已撤销：" +
+        removed +
+        " 个文件从 选图集 删除" +
+        (failed.length ? " · " + failed.length + " 个删不掉" : "") +
+        "。",
+      failed.length ? "error" : "success",
+      4200
+    );
+  }
+
   async function runReturns() {
     if (returns.busy || !state.project) return;
     const plan = returnPlan().filter((item) => item.files && item.client);
@@ -2843,6 +2913,7 @@ const RECENT_HUB_MAX = 5;
         }
         const used = new Set();
         const existing = await readDirNames(dir);
+        const writtenNames = [];
         let copiedRaw = 0;
         for (const photo of item.matched) {
           if (returns.cancel) break;
@@ -2866,6 +2937,7 @@ const RECENT_HUB_MAX = 5;
               const existed = existing.has(name.toLowerCase());
               await writeBlob(dir, name, file);
               existing.add(name.toLowerCase());
+              writtenNames.push(name);
               written += 1;
               if (existed) overwritten += 1;
               if (photo.rawFile === file) copiedRaw += 1;
@@ -2893,6 +2965,7 @@ const RECENT_HUB_MAX = 5;
           fallback: item.fallback,
           files: item.files,
           rawCopied: copiedRaw,
+          writtenNames: writtenNames.slice(0, 5000),
           dupPolicy: dupPolicy,
           at: Date.now()
         };
@@ -10191,6 +10264,14 @@ const RECENT_HUB_MAX = 5;
     el.returnsClose.addEventListener("click", closeReturnsModal);
     el.returnsCancel.addEventListener("click", closeReturnsModal);
     el.returnDone.addEventListener("click", closeReturnsModal);
+    if (el.returnRows) {
+      el.returnRows.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-undo]");
+        if (!btn) return;
+        event.preventDefault();
+        undoReturnImport(btn.dataset.undo);
+      });
+    }
     el.returnsModal.addEventListener("click", (event) => {
       if (event.target === el.returnsModal) closeReturnsModal();
     });

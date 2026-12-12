@@ -5354,3 +5354,9 @@ input[type="range"]::-moz-range-thumb {
   background: rgba(214, 90, 74, 0.12);
   color: #d97a6c;
 }
+
+/* 回传行里的「撤销上次导入」 */
+.return-undo {
+  margin-left: 2px;
+  font-size: 9.5px;
+}

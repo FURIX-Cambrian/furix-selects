@@ -162,6 +162,7 @@ def static_checks():
         ("function scanProjectClientFolders", "客户扫描逻辑在"),
         ("function askConflictDialog", "通用冲突弹窗在"),
         ("client-edit-del", "客户行「移除」按钮在"),
+        ("function undoReturnImport", "回传撤销逻辑在"),
     ]:
         add(label, marker in js)
 
