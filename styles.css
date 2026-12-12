@@ -5336,3 +5336,21 @@ input[type="range"]::-moz-range-thumb {
 .client-edit-row.is-missing .client-edit-old {
   color: #d97a6c;
 }
+
+.client-edit-del {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 10px;
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
+}
+
+.client-edit-del:hover {
+  border-color: rgba(214, 90, 74, 0.5);
+  background: rgba(214, 90, 74, 0.12);
+  color: #d97a6c;
+}

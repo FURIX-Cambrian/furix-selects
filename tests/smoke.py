@@ -155,6 +155,16 @@ def static_checks():
     ]:
         add(label, marker in html)
 
+    # 脚本里必须有的关键能力（防误删）
+    js = open(os.path.join(ROOT, "js", "app.js"), encoding="utf-8").read()
+    for marker, label in [
+        ("function removeClient", "客户移除逻辑在"),
+        ("function scanProjectClientFolders", "客户扫描逻辑在"),
+        ("function askConflictDialog", "通用冲突弹窗在"),
+        ("client-edit-del", "客户行「移除」按钮在"),
+    ]:
+        add(label, marker in js)
+
     return {"case": "static", "ok": all(c["pass"] for c in checks), "checks": checks}
 
 

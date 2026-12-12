@@ -3744,6 +3744,70 @@ const RECENT_HUB_MAX = 5;
     return client;
   }
 
+  // 从客户列表移除（不动磁盘文件夹）。folderStillThere 决定提示文案：
+  // 文件夹还在的话，下次同步会把它再加回来。
+  async function removeClient(clientId) {
+    const client = clientById(clientId);
+    if (!client) return;
+    const folderKey = clientFolderKey(client);
+    let folderExists = false;
+    if (state.project && state.project.handle) {
+      try {
+        await state.project.handle.getDirectoryHandle(client.folder || client.name);
+        folderExists = true;
+      } catch (err) {
+        folderExists = false;
+      }
+    }
+    const photoCount = state.photos.filter((p) => clientForPhoto(p) === clientId).length;
+    const sessionCount = state.sessions.filter((s) => s.clientId === clientId).length;
+    const rec = state.returns[clientId];
+    const delivered = state.deliveries[clientId];
+    const bits = [];
+    if (photoCount) bits.push(photoCount + " 张照片会变成「未分配」");
+    if (sessionCount) bits.push(sessionCount + " 个场次会取消客户归属");
+    if (rec && Array.isArray(rec.matched) && rec.matched.length) bits.push("回传记录 " + rec.matched.length + " 张");
+    if (delivered) bits.push("交付记录（" + (delivered.packName || "已交付") + "）");
+    const choice = await askConflictDialog({
+      title: "移除客户",
+      text:
+        "从客户列表里移除「" +
+        client.name +
+        "」。磁盘上的文件夹不会被删除" +
+        (folderExists ? "，但它还在——下次同步客户文件夹会把它重新加回来。" : "。"),
+      sample: bits.length ? bits.join("\n") : "这个客户没有照片、场次和记录",
+      hint: "只移除客户＝历史记录留在项目里；移除并清记录＝连回传/交付一起删",
+      danger: folderExists,
+      actions: [
+        { key: "cancel", label: "取消", text: true },
+        { key: "keep", label: "只移除客户" },
+        { key: "purge", label: "移除并清记录", primary: true }
+      ]
+    });
+    if (choice !== "keep" && choice !== "purge") return;
+    if (choice === "purge") {
+      delete state.returns[clientId];
+      delete state.deliveries[clientId];
+      if (state.archives) delete state.archives[clientId];
+      for (const session of state.sessions) {
+        if (session.clientId === clientId) session.clientId = null;
+      }
+      if (delivery.scan && typeof delivery.scan.delete === "function") delivery.scan.delete(clientId);
+    }
+    state.clients = state.clients.filter((c) => c.id !== clientId);
+    if (state.clientFilter === clientId) state.clientFilter = "all";
+    returns.lists.delete(clientId);
+    returns.batches.delete(clientId);
+    returns.listErrors.delete(clientId);
+    delete returns.choices[clientId];
+    invalidateReturns();
+    await saveProjectNow();
+    renderClientList();
+    updateProjectUI();
+    if (!el.clientsModal.hidden) openClientsModal();
+    toast("已移除客户「" + client.name + "」" + (choice === "purge" ? "，记录已清" : "") + "。", "success", 3200);
+  }
+
   function openClientsModal() {
     if (!state.project) {
       toast("先新建或打开一个项目。");
@@ -3753,7 +3817,7 @@ const RECENT_HUB_MAX = 5;
     el.clientEditRows.innerHTML = state.clients
       .map(
         (client) =>
-          '<label class="client-edit-row' +
+          '<div class="client-edit-row' +
           (client.missing ? " is-missing" : "") +
           '"><span class="client-edit-old" title="' +
           (client.missing ? "项目文件夹里找不到这个文件夹" : F.escapeHtml(client.folder)) +
@@ -3764,7 +3828,10 @@ const RECENT_HUB_MAX = 5;
           F.escapeHtml(client.id) +
           '" value="' +
           F.escapeHtml(client.name) +
-          '" maxlength="30" spellcheck="false" autocomplete="off"></label>'
+          '" maxlength="30" spellcheck="false" autocomplete="off">' +
+          '<button class="client-edit-del" type="button" data-del="' +
+          F.escapeHtml(client.id) +
+          '" title="从客户列表移除（不动磁盘文件夹）">移除</button></div>'
       )
       .join("");
     const missingCount = state.clients.filter((c) => c.missing).length;
@@ -10041,6 +10108,14 @@ const RECENT_HUB_MAX = 5;
       if (event.target === el.clientsModal) closeClientsModal();
     });
     el.clientsSave.addEventListener("click", saveClientsFromModal);
+    if (el.clientEditRows) {
+      el.clientEditRows.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-del]");
+        if (!btn) return;
+        event.preventDefault();
+        removeClient(btn.dataset.del);
+      });
+    }
     if (el.clientsScan) {
       el.clientsScan.addEventListener("click", async () => {
         el.clientsScan.disabled = true;
