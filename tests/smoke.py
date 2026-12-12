@@ -145,6 +145,16 @@ def static_checks():
     # 图标资源被 index 引用
     add("favicon 引用真实图标", 'href="assets/icon.svg"' in html)
 
+    # 客户同步入口在位（v3.13）
+    for marker, label in [
+        ('id="clients-scan"', "客户管理里有「重新扫描」"),
+        ('id="clients-new"', "客户管理里有「新增客户」输入框"),
+        ('data-action="sync-clients"', "项目菜单有「同步客户文件夹」"),
+        ('id="return-dup"', "回传弹窗有「重复项」策略"),
+        ('id="collide-actions"', "冲突弹窗按钮由脚本渲染"),
+    ]:
+        add(label, marker in html)
+
     return {"case": "static", "ok": all(c["pass"] for c in checks), "checks": checks}
 
 

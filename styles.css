@@ -5283,3 +5283,56 @@ input[type="range"]::-moz-range-thumb {
   font-size: 9px;
   letter-spacing: 0.22em;
 }
+
+/* ============================================================
+   v3.13 客户文件夹同步
+   ============================================================ */
+
+.client-sync-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.client-sync-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.client-sync-bar input:focus {
+  outline: none;
+  border-color: var(--gold-line);
+}
+
+.client-sync-note {
+  color: var(--faint);
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+
+.client-missing-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(214, 90, 74, 0.16);
+  color: #d97a6c;
+  font-size: 8px;
+  font-style: normal;
+  letter-spacing: 0.04em;
+}
+
+.client-row.is-missing {
+  opacity: 0.62;
+}
+
+.client-edit-row.is-missing .client-edit-old {
+  color: #d97a6c;
+}

@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/icon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=v312">
+<link rel="stylesheet" href="styles.css?v=v313">
 </head>
 <body>
 <div class="app no-library" id="app" data-view="grid">
@@ -83,7 +83,8 @@
           <button type="button" data-action="delivery"><span>成品集 / 打包</span></button>
           <button type="button" data-action="archive"><span>归档 / 恢复</span></button>
           <button type="button" data-action="ledger"><span>台账统计</span></button>
-          <button type="button" data-action="clients"><span>客户改名</span></button>
+          <button type="button" data-action="clients"><span>客户管理</span></button>
+          <button type="button" data-action="sync-clients"><span>同步客户文件夹</span></button>
           <button type="button" data-action="source"><span>更换素材源</span></button>
           <button type="button" data-action="export"><span>按客户导出</span></button>
           <button type="button" data-action="close"><span>关闭项目</span></button>
@@ -922,7 +923,7 @@
       </section>
     </div>
     <footer class="modal-foot">
-      <span class="foot-hint">FURIX SELECTS · v3.12 · 本地优先的选片工作流</span>
+      <span class="foot-hint">FURIX SELECTS · v3.13 · 本地优先的选片工作流</span>
       <div class="foot-actions"><button class="btn btn-primary" id="help-ok" type="button">开始选片</button></div>
     </footer>
   </div>
@@ -1212,12 +1213,20 @@
     <header class="modal-head">
       <div>
         <p class="eyebrow"><span></span> CLIENTS</p>
-        <h2 id="clients-title">客户改名</h2>
+        <h2 id="clients-title">客户管理</h2>
       </div>
       <button class="icon-btn" id="clients-close" type="button" aria-label="关闭">×</button>
     </header>
     <div class="modal-body">
       <p class="field-help">交付包名会用这里的名字（<code>展会名_客户名.zip</code>）。客户文件夹只有还是空的时候才会跟着改名，已经有文件就不动它。</p>
+      <div class="client-sync-bar">
+        <button class="btn btn-ghost btn-sm" id="clients-scan" type="button">重新扫描客户文件夹</button>
+        <span class="client-sync-note" id="clients-scan-note">在项目文件夹里新建的子文件夹，扫一下就能纳进来</span>
+      </div>
+      <div class="client-sync-bar">
+        <input id="clients-new" type="text" placeholder="新增客户名（会同时建文件夹）" maxlength="30" spellcheck="false" autocomplete="off">
+        <button class="btn btn-ghost btn-sm" id="clients-add" type="button">新增</button>
+      </div>
       <div class="client-edit-rows" id="client-edit-rows"></div>
     </div>
     <footer class="modal-foot">
@@ -1322,7 +1331,7 @@
 <input type="file" id="file-input" webkitdirectory multiple hidden>
 <input type="file" id="json-input" accept="application/json,.json" hidden>
 
-<script src="js/core.js?v=v312"></script>
-<script src="js/app.js?v=v312"></script>
+<script src="js/core.js?v=v313"></script>
+<script src="js/app.js?v=v313"></script>
 </body>
 </html>

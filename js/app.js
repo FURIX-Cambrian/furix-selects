@@ -331,6 +331,10 @@ const RECENT_HUB_MAX = 5;
     clientsClose: $("#clients-close"),
     clientsCancel: $("#clients-cancel"),
     clientsSave: $("#clients-save"),
+    clientsScan: $("#clients-scan"),
+    clientsScanNote: $("#clients-scan-note"),
+    clientsNew: $("#clients-new"),
+    clientsAdd: $("#clients-add"),
     clientEditRows: $("#client-edit-rows"),
     clientsSummary: $("#clients-summary"),
     sessionsModal: $("#sessions-modal"),
@@ -836,7 +840,7 @@ const RECENT_HUB_MAX = 5;
       code: state.project.code || state.project.name,
       projectType: state.project.projectType || "order",
       updatedAt: Date.now(),
-      clients: state.clients.map((c) => ({ id: c.id, name: c.name, folder: c.folder })),
+      clients: state.clients.map((c) => ({ id: c.id, name: c.name, folder: c.folder, missing: !!c.missing })),
       sessions: state.sessions.map((s) => ({
         id: s.id,
         name: s.name,
@@ -1312,7 +1316,8 @@ const RECENT_HUB_MAX = 5;
           .map((c, index) => ({
             id: c.id || "c" + (index + 1),
             name: c.name,
-            folder: c.folder || c.name
+            folder: c.folder || c.name,
+            missing: !!c.missing
           }))
       : makeClients(["客户1", "客户2", "客户3", "客户4"]);
     const sessions = Array.isArray(payload.sessions)
@@ -1577,6 +1582,7 @@ const RECENT_HUB_MAX = 5;
     else if (action === "archive") openArchiveModal();
     else if (action === "ledger") openLedgerModal();
     else if (action === "clients") openClientsModal();
+    else if (action === "sync-clients") syncClientsFromDisk();
     else if (action === "source") pickSource();
     else if (action === "export") openProjectExport();
     else if (action === "close") closeLibrary();
@@ -1606,11 +1612,15 @@ const RECENT_HUB_MAX = 5;
       rows.push(
         '<button class="client-row' +
           (state.clientFilter === client.id ? " is-active" : "") +
+          (client.missing ? " is-missing" : "") +
           '" type="button" data-client="' +
           F.escapeHtml(client.id) +
+          '" title="' +
+          (client.missing ? "项目文件夹里找不到这个文件夹" : "") +
           '"><span class="client-dot" style="background:var(--gold)"></span><span>' +
           F.escapeHtml(client.name) +
           "</span>" +
+          (client.missing ? '<span class="client-missing-tag">缺失</span>' : "") +
           (returned ? '<span class="client-return">回' + returned + "</span>" : "") +
           (delivered ? '<span class="client-deliver">已交</span>' : "") +
           '<span class="client-count">' +
@@ -3613,6 +3623,127 @@ const RECENT_HUB_MAX = 5;
     }
   }
 
+  /* ---------- 客户文件夹同步 ---------- */
+
+  function nextClientId() {
+    let max = 0;
+    for (const client of state.clients) {
+      const m = /^c(\d+)$/.exec(String(client.id || ""));
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return "c" + (max + 1);
+  }
+
+  function clientFolderKey(client) {
+    return nfc(client.folder || client.name || "").toLowerCase();
+  }
+
+  // 扫项目文件夹下的一级子目录，和 state.clients 对齐：
+  // 新出现的 → 加进来；找不到的 → 标 missing（不删，交付记录还得留着）
+  async function scanProjectClientFolders() {
+    const root = state.project && state.project.handle;
+    if (!root) return { added: [], missing: [], error: "没有项目文件夹" };
+    const found = [];
+    try {
+      for await (const entry of root.values()) {
+        if (!entry || entry.kind !== "directory") continue;
+        if (entry.name.startsWith(".")) continue;
+        found.push(nfc(entry.name));
+      }
+    } catch (err) {
+      return { added: [], missing: [], error: err && err.message ? err.message : String(err) };
+    }
+    const foundKeys = new Set(found.map((name) => name.toLowerCase()));
+    const knownKeys = new Set(state.clients.map(clientFolderKey));
+    const knownNames = new Set(state.clients.map((c) => nfc(c.name || "").toLowerCase()));
+    const added = [];
+    for (const folder of found) {
+      const key = folder.toLowerCase();
+      if (knownKeys.has(key) || knownNames.has(key)) continue;
+      const client = { id: nextClientId(), name: folder, folder: folder };
+      state.clients.push(client);
+      knownKeys.add(key);
+      added.push(client);
+    }
+    const missing = [];
+    for (const client of state.clients) {
+      if (foundKeys.has(clientFolderKey(client))) {
+        if (client.missing) delete client.missing;
+      } else {
+        client.missing = true;
+        missing.push(client);
+      }
+    }
+    return { added: added, missing: missing, found: found.length };
+  }
+
+  async function syncClientsFromDisk(options) {
+    const opts = options || {};
+    if (!state.project) {
+      toast("先新建或打开一个项目。");
+      return null;
+    }
+    if (!state.project.handle) {
+      toast("项目文件夹没连上，重新打开一次项目再试。", "error");
+      return null;
+    }
+    const res = await scanProjectClientFolders();
+    if (res.error) {
+      toast("扫描客户文件夹失败：" + res.error, "error", 5000);
+      return null;
+    }
+    if (!res.added.length && !res.missing.length) {
+      toast("客户文件夹已经是最新的（共 " + res.found + " 个）。", "success", 2600);
+      return res;
+    }
+    invalidateReturns();
+    await saveProjectNow();
+    renderClientList();
+    updateProjectUI();
+    if (!el.clientsModal.hidden) openClientsModal();
+    const bits = [];
+    if (res.added.length) bits.push("新增 " + res.added.length + " 个（" + res.added.map((c) => c.name).join("、") + "）");
+    if (res.missing.length) bits.push(res.missing.length + " 个文件夹找不到了（已标记，未删除）");
+    const text = "客户已同步：" + bits.join(" · ");
+    if (!opts.quiet) toast(text, res.missing.length ? "error" : "success", 5200);
+    return res;
+  }
+
+  async function addClientByName(rawName) {
+    if (!state.project) {
+      toast("先新建或打开一个项目。");
+      return null;
+    }
+    const name = F.sanitizeFileName(String(rawName || "").trim(), "");
+    if (!name) {
+      toast("客户名不能为空。", "error");
+      return null;
+    }
+    const key = name.toLowerCase();
+    if (state.clients.some((c) => clientFolderKey(c) === key || nfc(c.name || "").toLowerCase() === key)) {
+      toast("已经有叫「" + name + "」的客户了。", "error", 3200);
+      return null;
+    }
+    let created = false;
+    if (state.project.handle) {
+      try {
+        await state.project.handle.getDirectoryHandle(name, { create: true });
+        created = true;
+      } catch (err) {
+        /* 建不了文件夹也先把客户加进列表，下次写盘会再试 */
+      }
+    }
+    const client = { id: nextClientId(), name: name, folder: name };
+    state.clients.push(client);
+    invalidateReturns();
+    await saveProjectNow();
+    renderClientList();
+    updateProjectUI();
+    if (!el.clientsModal.hidden) openClientsModal();
+    toast("已新增客户「" + name + "」" + (created ? "，文件夹也建好了" : "（文件夹稍后自动创建）") + "。", "success", 3600);
+    return client;
+  }
+
   function openClientsModal() {
     if (!state.project) {
       toast("先新建或打开一个项目。");
@@ -3622,8 +3753,13 @@ const RECENT_HUB_MAX = 5;
     el.clientEditRows.innerHTML = state.clients
       .map(
         (client) =>
-          '<label class="client-edit-row"><span class="client-edit-old">' +
+          '<label class="client-edit-row' +
+          (client.missing ? " is-missing" : "") +
+          '"><span class="client-edit-old" title="' +
+          (client.missing ? "项目文件夹里找不到这个文件夹" : F.escapeHtml(client.folder)) +
+          '">' +
           F.escapeHtml(client.folder) +
+          (client.missing ? '<em class="client-missing-tag">缺失</em>' : "") +
           '</span><input data-client="' +
           F.escapeHtml(client.id) +
           '" value="' +
@@ -3631,7 +3767,9 @@ const RECENT_HUB_MAX = 5;
           '" maxlength="30" spellcheck="false" autocomplete="off"></label>'
       )
       .join("");
-    el.clientsSummary.textContent = state.clients.length + " 个客户";
+    const missingCount = state.clients.filter((c) => c.missing).length;
+    el.clientsSummary.textContent =
+      state.clients.length + " 个客户" + (missingCount ? " · " + missingCount + " 个文件夹找不到" : "");
     el.clientsModal.hidden = false;
     document.body.classList.add("modal-open");
     const first = el.clientEditRows.querySelector("input");
@@ -9903,6 +10041,37 @@ const RECENT_HUB_MAX = 5;
       if (event.target === el.clientsModal) closeClientsModal();
     });
     el.clientsSave.addEventListener("click", saveClientsFromModal);
+    if (el.clientsScan) {
+      el.clientsScan.addEventListener("click", async () => {
+        el.clientsScan.disabled = true;
+        try {
+          const res = await syncClientsFromDisk();
+          if (res && el.clientsScanNote) {
+            const bits = [];
+            if (res.added.length) bits.push("新增 " + res.added.length);
+            if (res.missing.length) bits.push("缺失 " + res.missing.length);
+            el.clientsScanNote.textContent = bits.length ? bits.join(" · ") : "已经是最新的（共 " + res.found + " 个）";
+          }
+        } finally {
+          el.clientsScan.disabled = false;
+        }
+      });
+    }
+    if (el.clientsAdd) {
+      el.clientsAdd.addEventListener("click", async () => {
+        const name = el.clientsNew ? el.clientsNew.value : "";
+        const created = await addClientByName(name);
+        if (created && el.clientsNew) el.clientsNew.value = "";
+      });
+    }
+    if (el.clientsNew) {
+      el.clientsNew.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          if (el.clientsAdd) el.clientsAdd.click();
+        }
+      });
+    }
     el.btnArchive.addEventListener("click", openArchiveModal);
     el.archiveClose.addEventListener("click", closeArchiveModal);
     el.archiveOk.addEventListener("click", closeArchiveModal);
