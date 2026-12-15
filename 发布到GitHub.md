@@ -1,4 +1,4 @@
-# 更新到 GitHub（已经配好了，这里是日常用法）
+﻿# 更新到 GitHub（已经配好了，这里是日常用法）
 
 > 现状：仓库已经建好并推上去了，登录凭据也存在 Windows 凭据管理器里。
 > 以后你不需要再登录、不需要记命令——改完双击一个文件就行。
@@ -34,16 +34,22 @@ git push
 
 ## 发一个「版本」给朋友下载
 
-仓库里的源码要会用的人才能跑，朋友直接下 zip 更省事：
+**现在全自动**：打标签推上去，GitHub Actions 会自己打包并建好 Release。
 
-1. 打开 https://github.com/FURIX-Cambrian/furix-selects/releases
-2. 点 **Draft a new release**
-3. **Choose a tag** 选 `v3.8.1`（打过的标签都在）
-4. **Release title** 填 `v3.8.1`
-5. 把 `FURIX选片台_v3.8.1.zip` 拖到下面的附件框
-6. 点 **Publish release**
+```bash
+"D:\DSH\_tools\git\bin\git.exe" tag v3.14
+"D:\DSH\_tools\git\bin\git.exe" push --tags
+```
 
-朋友点开 Releases 就能下，解压双击即可，不用装 Git。
+等半分钟，打开 https://github.com/FURIX-Cambrian/furix-selects/releases 就能看到
+`FURIX-v3.14.zip`（里面文件夹同名），朋友点一下就能下，解压双击即可，不用装 Git。
+
+说明：
+
+- 自动包会**排除** `.github/`、`tests/`、`.server.*`、`*.zip`，只装能跑的东西
+- 包内文件夹名叫 `FURIX-v3.14`（ASCII，避免 Windows 解压乱码）
+- 每个标签对应一个 Release，标题就是标签名，说明自动生成
+- 不需要手动拖 zip 了；本地那份 `FURIX选片台_v3.14.zip` 只留着自己分发用
 
 ## 打新标签（想让版本号也在仓库里留痕）
 
@@ -60,7 +66,7 @@ git push
 
 **朋友是 Mac？** 让他在终端里对解压出来的文件夹执行一次 `chmod +x 启动选片台.command 停止选片台.command`，之后双击即可。
 
-**要不要把 zip 提交进仓库？** 不要。`.gitignore` 里已经排除了 `*.zip`，发布包只通过 Releases 上传。
+**要不要把 zip 提交进仓库？** 不要。`.gitignore` 里已经排除了 `*.zip`；发布包由 Actions 自动挂到 Release，仓库本身只放源码。
 
 **换电脑怎么办？** 装 Git（或把便携版放到 `D:\DSH\_tools\git`），然后：
 

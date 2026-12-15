@@ -70,3 +70,12 @@ git add -A && git commit -m "改了什么" && git push
 
 照片不会离开本机；工具只读取素材，标记与项目状态写在项目目录的 `.furix-project.json` 里。
 仓库默认不含许可证，如需公开分发请自行补充 LICENSE。
+## 发布
+
+打标签即触发 GitHub Actions，自动打包并挂到 Release：
+
+```bash
+git tag v3.14 && git push --tags
+```
+
+产物是 `FURIX-v3.14.zip`（不含 `.github/`、`tests/`、`.server.*`）。
