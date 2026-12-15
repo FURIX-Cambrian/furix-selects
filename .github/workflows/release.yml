@@ -1,4 +1,4 @@
-name: 打包发布
+﻿name: 打包发布
 
 # 打标签（v*）时自动把可运行目录打成 zip，挂到对应的 Release 上。
 # 这样仓库里只有源码，下载页（Releases）上永远是打包好的成品。
@@ -24,7 +24,7 @@ jobs:
           export LANG=C.UTF-8
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
-          NAME="FURIX选片台_v${VER}"
+          NAME="FURIX-v${VER}"
           mkdir -p "dist/${NAME}"
           rsync -a \
             --exclude='.git' \
@@ -39,8 +39,8 @@ jobs:
             --exclude='.idea' \
             ./ "dist/${NAME}/"
           cd dist
-          zip -r -q "../FURIX选片台_v${VER}.zip" "${NAME}"
-          ls -lh "../FURIX选片台_v${VER}.zip"
+          zip -r -q "../FURIX-v${VER}.zip" "${NAME}"
+          ls -lh "../FURIX-v${VER}.zip"
 
       - name: 上传到 Release
         uses: softprops/action-gh-release@v2
@@ -48,9 +48,9 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           generate_release_notes: true
-          files: FURIX选片台_v*.zip
+          files: FURIX-v*.zip
           body: |
-            下载 `FURIX选片台_v${{ github.ref_name }}.zip`，解压后：
+            下载 `FURIX-${{ github.ref_name }}.zip`（解压后文件夹名是 `FURIX-${{ github.ref_name }}`），然后：
 
             - Windows：双击 `启动选片台.cmd`
             - macOS：双击 `启动选片台.command`（首次可能需要在终端 `chmod +x`）
