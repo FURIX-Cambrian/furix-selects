@@ -1,0 +1,58 @@
+name: 打包发布
+
+# 打标签（v*）时自动把可运行目录打成 zip，挂到对应的 Release 上。
+# 这样仓库里只有源码，下载页（Releases）上永远是打包好的成品。
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: 打成 zip
+        run: |
+          set -e
+          export LANG=C.UTF-8
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          NAME="FURIX选片台_v${VER}"
+          mkdir -p "dist/${NAME}"
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='tests' \
+            --exclude='.server.json' \
+            --exclude='.server.log' \
+            --exclude='.server.err.log' \
+            --exclude='*.zip' \
+            --exclude='__pycache__' \
+            --exclude='.vscode' \
+            --exclude='.idea' \
+            ./ "dist/${NAME}/"
+          cd dist
+          zip -r -q "../FURIX选片台_v${VER}.zip" "${NAME}"
+          ls -lh "../FURIX选片台_v${VER}.zip"
+
+      - name: 上传到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: FURIX选片台_v*.zip
+          body: |
+            下载 `FURIX选片台_v${{ github.ref_name }}.zip`，解压后：
+
+            - Windows：双击 `启动选片台.cmd`
+            - macOS：双击 `启动选片台.command`（首次可能需要在终端 `chmod +x`）
+
+            需要 Chrome / Edge 与 Python 3。照片不上传，全部在本机处理。
