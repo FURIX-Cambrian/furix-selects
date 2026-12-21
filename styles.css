@@ -5361,3 +5361,75 @@ input[type="range"]::-moz-range-thumb {
   margin-left: 2px;
   font-size: 9.5px;
 }
+
+/* ============================================================
+   v3.16 按客户导出预览 / 水印预设
+   ============================================================ */
+
+/* 按客户导出：和散片导出一致的左右两栏（左预览 / 右选项） */
+.project-export-modal {
+  width: min(1080px, 100%);
+  height: min(880px, 100%);
+  max-height: 100%;
+  min-height: 0;
+}
+
+.project-export-modal > .modal-head,
+.project-export-modal > .modal-foot {
+  flex: 0 0 auto;
+}
+
+.project-export-modal > .modal-foot {
+  margin-top: auto;
+}
+
+.pe-body .export-options {
+  padding-right: 6px;
+}
+
+/* 水印预设一行：下拉 + 保存 / 另存为 / 重命名 / 删除 */
+.wm-presets {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.wm-preset-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wm-preset-actions .btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+.wm-preset-del {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.wm-preset-del:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.preset-modal {
+  width: min(440px, 100%);
+}
+
+.preset-modal .field-help {
+  margin: 8px 0 0;
+}
+
+/* 预设名弹窗浮在导出弹窗上；通用确认框浮在最上面 */
+#preset-modal {
+  z-index: 110;
+}
+
+#collide-modal {
+  z-index: 120;
+}

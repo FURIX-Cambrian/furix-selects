@@ -39,7 +39,7 @@ BROWSER_CANDIDATES = [
     "/usr/bin/chromium",
 ]
 
-BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "pngWatermark", "returnsUi"]
+BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "pngWatermark", "returnsUi", "pePreview", "wmPresets"]
 
 
 def find_browser():
@@ -71,7 +71,7 @@ def serve(port):
 
 
 # canvas.toBlob 之类的真实异步会消耗虚拟时间，个别用例需要更大的预算
-CASE_BUDGET = {"pngWatermark": 150000}
+CASE_BUDGET = {"pngWatermark": 150000, "wmPresets": 150000}
 
 
 def run_browser_case(browser, port, case, timeout=180):
@@ -188,6 +188,9 @@ def static_checks():
         ('id="pe-collision"', "按客户导出有同名策略"),
         ('id="wm-host-pe"', "按客户导出能挂水印面板"),
         ('data-mode="png"', "散片导出有 PNG 选项"),
+        ('id="export-preview"', "导出预览栏可搬动"),
+        ('id="wm-preset"', "水印面板有预设下拉"),
+        ('id="preset-modal"', "水印预设命名弹窗在位"),
     ]:
         add(label, marker in html)
 
@@ -199,6 +202,10 @@ def static_checks():
         ("function askConflictDialog", "通用冲突弹窗在"),
         ("client-edit-del", "客户行「移除」按钮在"),
         ("function undoReturnImport", "回传撤销逻辑在"),
+        ("function wmApplyPreset", "水印预设应用逻辑在"),
+        ("function wmCommitPreset", "水印预设保存逻辑在"),
+        ("function placePreview", "预览栏可在导出弹窗间搬动"),
+        ("function wmPreviewContext", "按客户导出预览取图逻辑在"),
     ]:
         add(label, marker in js)
 

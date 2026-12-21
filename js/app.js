@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    FURIX SELECTS — application
    ============================================================ */
 
@@ -396,6 +396,7 @@ const RECENT_HUB_MAX = 5;
     helpClose: $("#help-close"),
     helpOk: $("#help-ok"),
     exportModal: $("#export-modal"),
+    exportPreview: $("#export-preview"),
     exportClose: $("#export-close"),
     exportScope: $("#export-scope"),
     exportScopeNote: $("#export-scope-note"),
@@ -462,6 +463,19 @@ const RECENT_HUB_MAX = 5;
     wmLogoOpacityVal: $("#wm-logo-opacity-val"),
     wmPreview: $("#wm-preview"),
     wmNote: $("#wm-note"),
+    wmPreset: $("#wm-preset"),
+    wmPresetSave: $("#wm-preset-save"),
+    wmPresetSaveAs: $("#wm-preset-saveas"),
+    wmPresetRename: $("#wm-preset-rename"),
+    wmPresetDelete: $("#wm-preset-delete"),
+    presetModal: $("#preset-modal"),
+    presetTitle: $("#preset-title"),
+    presetName: $("#preset-name"),
+    presetNote: $("#preset-note"),
+    presetHint: $("#preset-hint"),
+    presetOk: $("#preset-ok"),
+    presetCancel: $("#preset-cancel"),
+    presetClose: $("#preset-close"),
     loading: $("#loading"),
     loadingTitle: $("#loading-title"),
     loadingSub: $("#loading-sub"),
@@ -490,25 +504,8 @@ const RECENT_HUB_MAX = 5;
   let dragDepth = 0;
   let toastSeq = 0;
 
-  /* ============================================================
-     boot
-     ============================================================ */
-
-  loadPrefs();
-  wmLoad();
-  bindEvents();
-  applyPrefs();
-  updateCounts();
-  updateStatus();
-  updateFolderUI();
-  updateStartPanels();
-  renderSaveState();
-
-  if (params.get("demo") === "1") {
-    loadDemo();
-  } else if (params.get("dialog") === "help") {
-    openHelp();
-  }
+  /* 启动序列移到文件末尾（window.__FURIX__ 之前）：那里所有 const / let 都已初始化，
+     水印设置与预设才能真的从本机存储里读回来。 */
 
   /* ============================================================
      small utilities
@@ -1937,6 +1934,7 @@ const RECENT_HUB_MAX = 5;
     }
     el.peStart.disabled = !plan.fileCount || pe.busy;
     el.peStart.textContent = plan.fileCount ? "导出 " + plan.fileCount + " 个文件" : "没有可导出的文件";
+    if (el.peModal && !el.peModal.hidden) scheduleWmPreview();
   }
 
   function resetPeOverlay() {
@@ -2000,15 +1998,20 @@ const RECENT_HUB_MAX = 5;
     el.peRaw.checked = !anyJpg && anyRaw;
     el.peTarget.value = "root";
     placeWatermark("wm-host-pe");
+    placePreview(el.peModal);
     wmSyncInputs();
     updatePeClients();
     resetPeOverlay();
     el.peModal.hidden = false;
     document.body.classList.add("modal-open");
+    watchWmFrame();
     updatePeUI();
-    const modalBody = el.peModal.querySelector(".modal-body");
-    if (modalBody) modalBody.scrollTop = 0;
-    requestAnimationFrame(() => el.peStart.focus({ preventScroll: true }));
+    const options = el.peModal.querySelector(".export-options");
+    if (options) options.scrollTop = 0;
+    requestAnimationFrame(() => {
+      el.peStart.focus({ preventScroll: true });
+      renderWmPreview();
+    });
   }
 
   function closeProjectExport() {
@@ -2024,6 +2027,14 @@ const RECENT_HUB_MAX = 5;
     const host = document.getElementById(hostId);
     if (!field || !host) return;
     if (field.parentElement !== host) host.appendChild(field);
+  }
+
+  // 把预览栏搬到当前打开的那个导出弹窗里（同样只搬 DOM，不复制 id）
+  function placePreview(modal) {
+    const aside = el.exportPreview || document.getElementById("export-preview");
+    const body = modal ? modal.querySelector(".export-body") : null;
+    if (!aside || !body) return;
+    if (aside.parentElement !== body) body.insertBefore(aside, body.firstChild);
   }
 
   // 按客户导出前先探一遍同名文件（只探不写）
@@ -8591,6 +8602,8 @@ const RECENT_HUB_MAX = 5;
      ============================================================ */
 
   const WM_KEY = "furix.watermark.v1";
+  const WM_PRESETS_KEY = "furix.watermark.presets.v1";
+  const WM_LOGOS_KEY = "furix.watermark.logos.v1";
   // 每条都同时列 Windows 与 macOS 的字体名，两边都能命中
   const WM_FONTS = {
     sans:
@@ -8623,7 +8636,12 @@ const RECENT_HUB_MAX = 5;
     logoInset: 3,
     logoOpacity: 85,
     logo: null,
+    logoBlob: null,
+    logoData: "",
     logoName: "",
+    logos: {},
+    presetId: "",
+    presets: [],
     bitmapCache: new Map(),
     timer: 0
   };
@@ -8632,37 +8650,48 @@ const RECENT_HUB_MAX = 5;
   let wmPreviewToken = 0;
   let wmFrameObserver = null;
   let wmFrameTimer = 0;
+  let wmPresetDialog = null;
+  let wmPresetApplyToken = 0;
+
+  function wmApplySaved(saved, keepLogo) {
+    if (!saved || typeof saved !== "object") return;
+    wm.text = typeof saved.text === "string" ? saved.text : "";
+    wm.color = typeof saved.color === "string" ? saved.color : "#ffffff";
+    wm.opacity = F.clamp(Number(saved.opacity) || 70, 10, 100);
+    wm.fontSize = F.clamp(Number(saved.fontSize) || 3, 1, 10);
+    wm.inset = F.clamp(Number(saved.inset) || 3, 0, 12);
+    wm.anchor = typeof saved.anchor === "string" ? saved.anchor : "bottom-right";
+    wm.font = WM_FONTS[saved.font] ? saved.font : "sans";
+    wm.family = typeof saved.family === "string" ? saved.family : "";
+    wm.weight = ["400", "600", "800"].includes(String(saved.weight))
+      ? String(saved.weight)
+      : "600";
+    wm.logoSize = F.clamp(Number(saved.logoSize) || 14, 2, 40);
+    wm.logoAnchor =
+      typeof saved.logoAnchor === "string" ? saved.logoAnchor : "bottom-left";
+    wm.logoInset = F.clamp(
+      saved.logoInset == null ? 3 : Number(saved.logoInset) || 0,
+      0,
+      12
+    );
+    wm.logoOpacity = F.clamp(Number(saved.logoOpacity) || 85, 10, 100);
+    wm.textOn =
+      saved.textOn === undefined ? !!saved.enabled : !!saved.textOn;
+    wm.logoOn = !!saved.logoOn;
+    wm.logoName = typeof saved.logoName === "string" ? saved.logoName : "";
+    wm.enabled = wm.textOn || wm.logoOn;
+    if (!keepLogo) {
+      wm.logo = null;
+      wm.logoBlob = null;
+      wm.logoData = "";
+    }
+  }
 
   function wmLoad() {
     try {
       const raw = localStorage.getItem(WM_KEY);
       if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (!saved || typeof saved !== "object") return;
-      wm.text = typeof saved.text === "string" ? saved.text : "";
-      wm.color = typeof saved.color === "string" ? saved.color : "#ffffff";
-      wm.opacity = F.clamp(Number(saved.opacity) || 70, 10, 100);
-      wm.fontSize = F.clamp(Number(saved.fontSize) || 3, 1, 10);
-      wm.inset = F.clamp(Number(saved.inset) || 3, 0, 12);
-      wm.anchor = typeof saved.anchor === "string" ? saved.anchor : "bottom-right";
-      wm.font = WM_FONTS[saved.font] ? saved.font : "sans";
-      wm.family = typeof saved.family === "string" ? saved.family : "";
-      wm.weight = ["400", "600", "800"].includes(String(saved.weight))
-        ? String(saved.weight)
-        : "600";
-      wm.logoSize = F.clamp(Number(saved.logoSize) || 14, 2, 40);
-      wm.logoAnchor =
-        typeof saved.logoAnchor === "string" ? saved.logoAnchor : "bottom-left";
-      wm.logoInset = F.clamp(
-        saved.logoInset == null ? 3 : Number(saved.logoInset) || 0,
-        0,
-        12
-      );
-      wm.logoOpacity = F.clamp(Number(saved.logoOpacity) || 85, 10, 100);
-      wm.textOn =
-        saved.textOn === undefined ? !!saved.enabled : !!saved.textOn;
-      wm.logoOn = !!saved.logoOn;
-      wm.enabled = wm.textOn || wm.logoOn;
+      wmApplySaved(JSON.parse(raw), false);
     } catch (err) {
       /* ignore */
     }
@@ -8688,12 +8717,412 @@ const RECENT_HUB_MAX = 5;
           logoSize: wm.logoSize,
           logoAnchor: wm.logoAnchor,
           logoInset: wm.logoInset,
-          logoOpacity: wm.logoOpacity
+          logoOpacity: wm.logoOpacity,
+          logoName: wm.logoName
         })
       );
     } catch (err) {
       /* ignore */
     }
+  }
+
+  /* ---------- 水印预设：设置与 logo 原图（data URL）都放在本机 localStorage ---------- */
+
+  function wmLogosLoad() {
+    try {
+      const raw = localStorage.getItem(WM_LOGOS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      wm.logos = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (err) {
+      wm.logos = {};
+    }
+  }
+
+  function wmLogosPersist() {
+    try {
+      localStorage.setItem(WM_LOGOS_KEY, JSON.stringify(wm.logos));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function wmLogoRecord(key) {
+    const record = wm.logos && wm.logos[key];
+    return record && typeof record.dataUrl === "string" && record.dataUrl ? record : null;
+  }
+
+  function wmStoreLogo(key, dataUrl, name) {
+    const before = wm.logos[key];
+    if (!dataUrl) {
+      delete wm.logos[key];
+      return wmLogosPersist();
+    }
+    wm.logos[key] = { name: name || "logo", dataUrl: dataUrl, at: Date.now() };
+    if (!wmLogosPersist()) {
+      if (before) wm.logos[key] = before;
+      else delete wm.logos[key];
+      toast("logo 太大，浏览器本地存储放不下；换小一点的 logo 或删掉旧预设。", "error", 4600);
+      return false;
+    }
+    return true;
+  }
+
+  function wmDeleteLogo(key) {
+    if (!wm.logos || !(key in wm.logos)) return;
+    delete wm.logos[key];
+    wmLogosPersist();
+  }
+
+  function wmBitmapToDataUrl(bitmap) {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      return canvas.toDataURL("image/png");
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function wmDataUrlToBlob(dataUrl) {
+    try {
+      const match = /^data:([^;,]*)(;base64)?,(.*)$/.exec(String(dataUrl || ""));
+      if (!match) return null;
+      const type = match[1] || "application/octet-stream";
+      let bytes;
+      if (match[2]) {
+        const bin = atob(match[3]);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      } else {
+        bytes = new TextEncoder().encode(decodeURIComponent(match[3]));
+      }
+      return new Blob([bytes], { type: type });
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function wmBitmapFromBlob(blob) {
+    if (!blob) return null;
+    try {
+      return await createImageBitmap(blob, { imageOrientation: "from-image" });
+    } catch (err) {
+      try {
+        return await createImageBitmap(blob);
+      } catch (err2) {
+        return null;
+      }
+    }
+  }
+
+  function wmPresetsLoad() {
+    try {
+      const raw = localStorage.getItem(WM_PRESETS_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      wm.presets = Array.isArray(list)
+        ? list
+            .filter((item) => item && item.id && item.name)
+            .map((item) => ({
+              id: String(item.id),
+              name: String(item.name),
+              updatedAt: Number(item.updatedAt) || 0,
+              data: item.data && typeof item.data === "object" ? item.data : {}
+            }))
+        : [];
+    } catch (err) {
+      wm.presets = [];
+    }
+    if (!wm.presets.some((item) => item.id === wm.presetId)) wm.presetId = "";
+  }
+
+  function wmPresetsPersist() {
+    try {
+      localStorage.setItem(WM_PRESETS_KEY, JSON.stringify(wm.presets));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function wmSnapshot() {
+    return {
+      enabled: wm.enabled,
+      textOn: wm.textOn,
+      logoOn: wm.logoOn,
+      text: wm.text,
+      color: wm.color,
+      opacity: wm.opacity,
+      fontSize: wm.fontSize,
+      inset: wm.inset,
+      anchor: wm.anchor,
+      font: wm.font,
+      family: wm.family,
+      weight: wm.weight,
+      logoName: wm.logo ? wm.logoName || "" : "",
+      logoSize: wm.logoSize,
+      logoAnchor: wm.logoAnchor,
+      logoInset: wm.logoInset,
+      logoOpacity: wm.logoOpacity
+    };
+  }
+
+  function wmPresetRender() {
+    if (!el.wmPreset) return;
+    const select = el.wmPreset;
+    const current = wm.presetId || "";
+    select.innerHTML = "";
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "（不使用预设）";
+    select.appendChild(none);
+    for (const preset of wm.presets) {
+      const option = document.createElement("option");
+      option.value = preset.id;
+      option.textContent = preset.name;
+      select.appendChild(option);
+    }
+    const known = wm.presets.some((item) => item.id === current);
+    select.value = known ? current : "";
+    if (!known) wm.presetId = "";
+    if (el.wmPresetRename) el.wmPresetRename.disabled = !wm.presetId;
+    if (el.wmPresetDelete) el.wmPresetDelete.disabled = !wm.presetId;
+  }
+
+  function wmLogoFileForPreset(presetId) {
+    return "preset:" + presetId;
+  }
+
+  function wmStorePresetLogo(presetId) {
+    if (wm.logoData) {
+      wmStoreLogo(wmLogoFileForPreset(presetId), wm.logoData, wm.logoName || "logo");
+    } else {
+      wmDeleteLogo(wmLogoFileForPreset(presetId));
+    }
+  }
+
+  async function wmCommitPreset(presetId, name) {
+    let preset = wm.presets.find((item) => item.id === presetId);
+    const snapshot = wmSnapshot();
+    if (!preset) {
+      preset = { id: presetId, name: name, updatedAt: Date.now(), data: snapshot };
+      wm.presets.push(preset);
+    } else {
+      preset.name = name;
+      preset.updatedAt = Date.now();
+      preset.data = snapshot;
+    }
+    if (!wmPresetsPersist()) {
+      toast("预设保存失败：浏览器存储不可用或已满。", "error", 4600);
+      return false;
+    }
+    wm.presetId = preset.id;
+    wmPresetRender();
+    wmStorePresetLogo(preset.id);
+    return true;
+  }
+
+  function wmSyncExportUi() {
+    if (el.exportModal && !el.exportModal.hidden) updateExportUI();
+    if (el.peModal && !el.peModal.hidden) updatePeUI();
+    wmSyncInputs();
+    scheduleWmPreview();
+  }
+
+  async function wmApplyPreset(presetId) {
+    const preset = wm.presets.find((item) => item.id === presetId);
+    if (!preset) {
+      wm.presetId = "";
+      wmPresetRender();
+      return;
+    }
+    const token = ++wmPresetApplyToken;
+    wm.presetId = preset.id;
+    wmApplySaved(preset.data, false);
+    wmSyncInputs();
+    wmPresetRender();
+    wmSave();
+    wmSyncExportUi();
+
+    const record = wmLogoRecord(wmLogoFileForPreset(preset.id));
+    let applied = false;
+    if (record) {
+      const blob = wmDataUrlToBlob(record.dataUrl);
+      const bitmap = blob ? await wmBitmapFromBlob(blob) : null;
+      if (token !== wmPresetApplyToken) return;
+      if (bitmap) {
+        applied = true;
+        wm.logo = bitmap;
+        wm.logoBlob = blob;
+        wm.logoData = record.dataUrl;
+        wm.logoName = record.name || wm.logoName || "已选择";
+        wmStoreLogo("current", record.dataUrl, wm.logoName);
+      }
+    }
+    if (!applied) {
+      const hadLogoName = !!(preset.data && preset.data.logoName);
+      wm.logo = null;
+      wm.logoBlob = null;
+      wm.logoData = "";
+      if (hadLogoName) {
+        wm.logoName = "";
+        if (wm.logoOn) toast("这个预设里的 logo 没找到，请重新选一次。", "error", 4200);
+      }
+      wmDeleteLogo("current");
+    }
+    wmSave();
+    if (token !== wmPresetApplyToken) return;
+    wmSyncExportUi();
+  }
+
+  async function wmRestoreCurrentLogo() {
+    const record = wmLogoRecord("current");
+    if (!record) return;
+    const blob = wmDataUrlToBlob(record.dataUrl);
+    if (!blob) return;
+    const bitmap = await wmBitmapFromBlob(blob);
+    if (!bitmap) return;
+    wm.logo = bitmap;
+    wm.logoBlob = blob;
+    wm.logoData = record.dataUrl;
+    if (record.name) wm.logoName = record.name;
+    wmSyncInputs();
+    scheduleWmPreview();
+  }
+
+  const WM_PRESET_MODES = {
+    new: {
+      title: "保存水印预设",
+      note: "给这套水印设置起个名字，以后一选就恢复。文字、logo 与位置等全部设置都会放进预设。",
+      ok: "保存"
+    },
+    saveas: {
+      title: "另存为水印预设",
+      note: "把当前文字、logo 与位置等全部设置存成一套新预设。",
+      ok: "保存"
+    },
+    rename: {
+      title: "重命名预设",
+      note: "只改名字，里面的水印设置不变。",
+      ok: "确定"
+    }
+  };
+
+  function openPresetDialog(mode, preset) {
+    if (!el.presetModal) return;
+    const info = WM_PRESET_MODES[mode] || WM_PRESET_MODES.new;
+    wmPresetDialog = { mode: mode, targetId: preset ? preset.id : "" };
+    el.presetTitle.textContent = info.title;
+    el.presetNote.textContent = info.note;
+    el.presetOk.textContent = info.ok;
+    el.presetName.value =
+      mode === "rename"
+        ? preset.name
+        : mode === "saveas" && preset
+          ? preset.name + " 副本"
+          : "";
+    el.presetModal.hidden = false;
+    requestAnimationFrame(() => {
+      el.presetName.focus({ preventScroll: true });
+      el.presetName.select();
+    });
+  }
+
+  function closePresetDialog() {
+    if (!el.presetModal) return;
+    el.presetModal.hidden = true;
+    wmPresetDialog = null;
+  }
+
+  async function submitPresetDialog() {
+    if (!wmPresetDialog || !el.presetModal || el.presetModal.hidden) return;
+    const name = String(el.presetName.value || "").replace(/\s+/g, " ").trim();
+    if (!name) {
+      el.presetNote.textContent = "先给预设起个名字。";
+      el.presetName.focus();
+      return;
+    }
+    const mode = wmPresetDialog.mode;
+    const targetId = wmPresetDialog.targetId;
+    const duplicate = wm.presets.find(
+      (item) => item.name === name && !(mode === "rename" && item.id === targetId)
+    );
+    if (duplicate) {
+      el.presetNote.textContent = "已有同名预设「" + name + "」，换个名字，或选中它后用「保存」覆盖。";
+      el.presetName.focus();
+      el.presetName.select();
+      return;
+    }
+    if (mode === "rename") {
+      const preset = wm.presets.find((item) => item.id === targetId);
+      if (!preset) {
+        closePresetDialog();
+        return;
+      }
+      const oldName = preset.name;
+      preset.name = name;
+      preset.updatedAt = Date.now();
+      if (!wmPresetsPersist()) {
+        preset.name = oldName;
+        el.presetNote.textContent = "保存失败：浏览器存储不可用。";
+        return;
+      }
+      wmPresetRender();
+      closePresetDialog();
+      toast("已重命名为「" + name + "」。", "success", 2600);
+      return;
+    }
+    const id = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const ok = await wmCommitPreset(id, name);
+    if (!ok) {
+      el.presetNote.textContent = "保存失败：浏览器存储不可用或已满。";
+      return;
+    }
+    closePresetDialog();
+    toast("已保存预设「" + name + "」。", "success", 2600);
+  }
+
+  async function wmPresetSaveCurrent() {
+    const preset = wm.presets.find((item) => item.id === wm.presetId);
+    if (!preset) {
+      openPresetDialog("new", null);
+      return;
+    }
+    const ok = await wmCommitPreset(preset.id, preset.name);
+    if (ok) toast("已保存预设「" + preset.name + "」。", "success", 2600);
+  }
+
+  function wmPresetAskDelete() {
+    const preset = wm.presets.find((item) => item.id === wm.presetId);
+    if (!preset) return;
+    askConflictDialog({
+      title: "删除水印预设",
+      text: "删除预设「" + preset.name + "」？只删除预设记录，当前水印设置不会变。",
+      sample: "",
+      hint: "删除后不能恢复",
+      danger: true,
+      actions: [
+        { key: "cancel", label: "取消", text: true },
+        { key: "delete", label: "删除", primary: true }
+      ]
+    }).then((choice) => {
+      if (choice !== "delete") return;
+      const index = wm.presets.findIndex((item) => item.id === preset.id);
+      if (index < 0) return;
+      wm.presets.splice(index, 1);
+      if (!wmPresetsPersist()) {
+        wm.presets.splice(index, 0, preset);
+        toast("删除失败：浏览器存储不可用。", "error", 4200);
+        return;
+      }
+      wmDeleteLogo(wmLogoFileForPreset(preset.id));
+      if (wm.presetId === preset.id) wm.presetId = "";
+      wmPresetRender();
+      toast("已删除预设「" + preset.name + "」。", "success", 2600);
+    });
   }
 
   function wmRefreshGate() {
@@ -8843,23 +9272,54 @@ const RECENT_HUB_MAX = 5;
     const frame = el.wmPreview && el.wmPreview.parentElement;
     if (!frame) return;
     wmFrameObserver = new ResizeObserver(() => {
-      if (el.exportModal.hidden) return;
+      if (previewModalsHidden()) return;
       clearTimeout(wmFrameTimer);
       wmFrameTimer = window.setTimeout(() => {
-        if (!el.exportModal.hidden) renderWmPreview();
+        if (!previewModalsHidden()) renderWmPreview();
       }, 60);
     });
     wmFrameObserver.observe(frame);
   }
 
-  function wmPreviewPhoto() {
+  function previewModalsHidden() {
+    const exportHidden = !el.exportModal || el.exportModal.hidden;
+    const peHidden = !el.peModal || el.peModal.hidden;
+    return exportHidden && peHidden;
+  }
+
+  // 当前打开的是哪个导出弹窗，预览就取那个弹窗真正要导出的照片
+  function wmPreviewContext() {
+    if (el.peModal && !el.peModal.hidden) {
+      const plan = pePlan();
+      const entries = [];
+      for (const group of plan.groups) {
+        for (const entry of group.files) entries.push(entry);
+      }
+      const marked = [];
+      const seen = new Set();
+      let copyOnly = 0;
+      for (const entry of entries) {
+        const isMarked = !!entry.photo.jpgFile && entry.file === entry.photo.jpgFile;
+        if (isMarked) {
+          if (!seen.has(entry.photo.id)) {
+            seen.add(entry.photo.id);
+            marked.push(entry.photo);
+          }
+        } else {
+          copyOnly += 1;
+        }
+      }
+      const photo = marked.find((item) => item.previewable) || marked[0] || null;
+      return { mode: "pe", photo: photo, copyOnly: copyOnly, count: entries.length };
+    }
     const photos = exportPhotos(ex.scope);
-    if (!photos.length) return null;
-    return (
-      photos.find((photo) => photo.previewable && !photo.isRaw) ||
-      photos.find((photo) => photo.previewable) ||
-      photos[0]
-    );
+    const photo =
+      photos.find((item) => item.previewable && !item.isRaw) ||
+      photos.find((item) => item.previewable) ||
+      photos[0] ||
+      null;
+    const copyOnly = photos.filter((item) => !item.previewable || item.isRaw).length;
+    return { mode: "export", photo: photo, copyOnly: copyOnly, count: photos.length };
   }
 
   async function wmBitmapFor(photo) {
@@ -8884,6 +9344,7 @@ const RECENT_HUB_MAX = 5;
   async function renderWmPreview() {
     if (!el.wmPreview) return;
     const token = ++wmPreviewToken;
+    if (previewModalsHidden()) return;
     const canvas = el.wmPreview;
     const frame = canvas.parentElement;
     // 还没布局好（弹窗刚开 / 已关闭）就先不画，交给 ResizeObserver 或下一次调度
@@ -8894,7 +9355,8 @@ const RECENT_HUB_MAX = 5;
     const availW = Math.max(160, frameW - 34);
     const availH = Math.max(120, frameH - 34);
     const ctx = canvas.getContext("2d");
-    const photo = wmPreviewPhoto();
+    const info = wmPreviewContext();
+    const photo = info.photo;
     // 先用记录里的宽高把画布尺寸定下来，别让首帧停在 <canvas width=640 height=400> 上
     let ratio = 3 / 2;
     if (photo && photo.width && photo.height) ratio = photo.width / photo.height;
@@ -8955,10 +9417,12 @@ const RECENT_HUB_MAX = 5;
       ctx.fillText("样片示意", 12, 18);
     }
     if (wm.enabled) F.drawWatermark(ctx, canvas.width, canvas.height, wmOptions());
-    const photos = exportPhotos(ex.scope);
-    const copyOnly = photos.filter((item) => !item.previewable || item.isRaw).length;
     if (el.exportPreviewName) {
-      el.exportPreviewName.textContent = photo ? photo.name : "没有可预览的照片";
+      el.exportPreviewName.textContent = photo
+        ? photo.name
+        : info.mode === "pe"
+          ? "没有可加水印的 JPG"
+          : "没有可预览的照片";
     }
     if (el.exportPreviewDims) {
       el.exportPreviewDims.textContent = bitmap
@@ -8974,33 +9438,43 @@ const RECENT_HUB_MAX = 5;
           ? "文字水印"
           : "图片水印"
       : "不加水印";
-    el.wmNote.textContent =
-      (copyOnly
-        ? "有 " + copyOnly + " 张（RAW 或无法解码）会按原图复制，不加印章。"
-        : "预览用当前范围里第一张照片，比例与实际导出一致。") +
-      " · " +
-      wmDesc;
+    let scopeNote;
+    if (info.mode === "pe") {
+      if (info.copyOnly) {
+        scopeNote = "有 " + info.copyOnly + " 张（RAW 或无法解码）会按原图复制，不加印章。";
+      } else if (!photo) {
+        scopeNote = info.count
+          ? "当前范围没有可加水印的 JPG；RAW 会按原图复制，不加印章。"
+          : "当前范围没有照片。";
+      } else {
+        scopeNote = "预览用当前导出范围里第一张 JPG，比例与实际导出一致。";
+      }
+    } else {
+      scopeNote = info.copyOnly
+        ? "有 " + info.copyOnly + " 张（RAW 或无法解码）会按原图复制，不加印章。"
+        : "预览用当前范围里第一张照片，比例与实际导出一致。";
+    }
+    el.wmNote.textContent = scopeNote + " · " + wmDesc;
   }
 
   async function pickWmLogo(file) {
     if (!file) return;
-    try {
-      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-      wm.logo = bitmap;
-      wm.logoName = file.name;
-      wmSyncInputs();
-      scheduleWmPreview();
-    } catch (err) {
-      try {
-        const bitmap = await createImageBitmap(file);
-        wm.logo = bitmap;
-        wm.logoName = file.name;
-        wmSyncInputs();
-        scheduleWmPreview();
-      } catch (err2) {
-        toast("这个 logo 读不了，换一张 PNG/WebP 试试。", "error");
-      }
+    const bitmap = await wmBitmapFromBlob(file);
+    if (!bitmap) {
+      toast("这个 logo 读不了，换一张 PNG/WebP 试试。", "error");
+      return;
     }
+    const dataUrl = wmBitmapToDataUrl(bitmap);
+    wm.logo = bitmap;
+    wm.logoBlob = file;
+    wm.logoData = dataUrl;
+    wm.logoName = file.name;
+    wmSave();
+    if (dataUrl) wmStoreLogo("current", dataUrl, file.name);
+    wmSyncInputs();
+    scheduleWmPreview();
+    if (el.exportModal && !el.exportModal.hidden) updateExportUI();
+    if (el.peModal && !el.peModal.hidden) updatePeUI();
   }
 
   function openExport(preferredScope) {
@@ -9027,6 +9501,7 @@ const RECENT_HUB_MAX = 5;
     ex.cancel = false;
     resetExportOverlay();
     placeWatermark("wm-host-export");
+    placePreview(el.exportModal);
     wmSyncInputs();
     el.exportModal.hidden = false;
     document.body.classList.add("modal-open");
@@ -10822,6 +11297,48 @@ const RECENT_HUB_MAX = 5;
       el.exportProgressSub.textContent = "正在完成当前文件…";
     });
     el.exportDone.addEventListener("click", closeExport);
+    if (el.wmPreset) {
+      el.wmPreset.addEventListener("change", () => {
+        const id = el.wmPreset.value;
+        if (!id) {
+          wm.presetId = "";
+          wmPresetRender();
+          return;
+        }
+        wmApplyPreset(id);
+      });
+      el.wmPresetSave.addEventListener("click", wmPresetSaveCurrent);
+      el.wmPresetSaveAs.addEventListener("click", () => {
+        const preset = wm.presets.find((item) => item.id === wm.presetId);
+        openPresetDialog("saveas", preset || null);
+      });
+      el.wmPresetRename.addEventListener("click", () => {
+        const preset = wm.presets.find((item) => item.id === wm.presetId);
+        if (!preset) {
+          toast("先选一个预设再重命名。", "error", 2800);
+          return;
+        }
+        openPresetDialog("rename", preset);
+      });
+      el.wmPresetDelete.addEventListener("click", wmPresetAskDelete);
+    }
+    if (el.presetModal) {
+      el.presetOk.addEventListener("click", submitPresetDialog);
+      el.presetCancel.addEventListener("click", closePresetDialog);
+      el.presetClose.addEventListener("click", closePresetDialog);
+      el.presetModal.addEventListener("click", (event) => {
+        if (event.target === el.presetModal) closePresetDialog();
+      });
+      el.presetName.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          submitPresetDialog();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          closePresetDialog();
+        }
+      });
+    }
     el.wmTextOn.addEventListener("change", () => {
       wm.textOn = el.wmTextOn.checked;
       wmRefreshGate();
@@ -10838,6 +11355,7 @@ const RECENT_HUB_MAX = 5;
     });
     el.wmText.addEventListener("input", () => {
       wm.text = el.wmText.value;
+      wmRefreshGate();
       wmSave();
       scheduleWmPreview();
     });
@@ -10935,9 +11453,15 @@ const RECENT_HUB_MAX = 5;
     });
     el.wmLogoClear.addEventListener("click", () => {
       wm.logo = null;
+      wm.logoBlob = null;
+      wm.logoData = "";
       wm.logoName = "";
+      wmSave();
+      wmDeleteLogo("current");
       wmSyncInputs();
       scheduleWmPreview();
+      if (el.exportModal && !el.exportModal.hidden) updateExportUI();
+      if (el.peModal && !el.peModal.hidden) updatePeUI();
     });
 
     el.helpClose.addEventListener("click", closeHelp);
@@ -10982,6 +11506,30 @@ const RECENT_HUB_MAX = 5;
     window.addEventListener("pagehide", () => {
       flushPendingMarks();
     });
+  }
+
+  /* ============================================================
+     boot（放在文件末尾：确保所有 const / let 已经初始化）
+     ============================================================ */
+
+  loadPrefs();
+  wmLoad();
+  wmLogosLoad();
+  wmPresetsLoad();
+  wmPresetRender();
+  wmRestoreCurrentLogo();
+  bindEvents();
+  applyPrefs();
+  updateCounts();
+  updateStatus();
+  updateFolderUI();
+  updateStartPanels();
+  renderSaveState();
+
+  if (params.get("demo") === "1") {
+    loadDemo();
+  } else if (params.get("dialog") === "help") {
+    openHelp();
   }
 
   window.__FURIX__ = {

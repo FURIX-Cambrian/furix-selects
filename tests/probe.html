@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -227,10 +227,174 @@
       chk("默认每次问我", !!active && active.dataset.dup === "ask", active && active.dataset.dup);
       chk("回传列表容器存在", !!d.getElementById("return-rows"));
       chk("JPG 选项存在", !!d.getElementById("return-jpg"));
+    },
+
+    // 按客户导出：预览栏搬进来、按导出计划取图、跟弹窗切换搬回去
+    async pePreview() {
+      var w = frame.contentWindow, d = frame.contentDocument;
+      installErrorHook(w);
+      await wait(700);
+      var jpg = new w.File(["x"], "PANA9001.jpg", { type: "image/jpeg", lastModified: 100 });
+      var raw = new w.File(["x"], "PANA9001.CR3", { type: "application/octet-stream", lastModified: 100 });
+      var photo = {
+        id: "p1", relPath: "A/PANA9001.jpg", name: "PANA9001.jpg", file: jpg,
+        jpgFile: jpg, imageFile: jpg, rawFile: raw, files: [], hasJpg: true, hasRaw: true,
+        typeLabel: "JPG+CR3", size: 100, mtime: 100, ext: "jpg", isRaw: false,
+        previewable: true, width: 800, height: 600
+      };
+      var s = w.__FURIX__.state;
+      s.project = { name: "测试项目", code: "T1", handle: {} };
+      s.clients = [{ id: "c1", name: "客户A", folder: "客户A" }];
+      s.sessions = [{ id: "s1", name: "场次1", start: 0, end: 9999999999999, clientId: "c1" }];
+      s.photos = [photo];
+      s.byId = new Map([["p1", photo]]);
+      s.visible = [photo];
+      s.selection = new Set();
+      s.folderName = "测试项目";
+      s.meta = new Map();
+      w.__FURIX__.openProjectExport("all");
+      await wait(900);
+      var modal = d.getElementById("project-export-modal");
+      chk("按客户导出打开", !!modal && !modal.hidden);
+      var body = modal.querySelector(".export-body");
+      var aside = modal.querySelector(".export-preview");
+      chk("预览栏搬进按客户导出", !!aside && aside.parentElement === body);
+      chk("预览只有一份", d.querySelectorAll(".export-preview").length === 1);
+      var cv = d.getElementById("wm-preview");
+      chk("按客户导出预览画布有尺寸", !!cv && cv.width > 100 && cv.height > 60, cv ? [cv.width, cv.height] : null);
+      chk("预览显示导出照片名", d.getElementById("export-preview-name").textContent === "PANA9001.jpg", d.getElementById("export-preview-name").textContent);
+      chk("水印面板也在按客户导出里", !!modal.querySelector("#wm-host-pe #wm-field"));
+      var opts = modal.querySelector(".export-options");
+      chk("选项列在预览右侧", !!aside && !!opts && aside.getBoundingClientRect().right <= opts.getBoundingClientRect().left + 1);
+      chk("选项列无横向滚动", !!opts && opts.scrollWidth <= opts.clientWidth + 1, opts ? [opts.scrollWidth, opts.clientWidth] : null);
+      d.getElementById("pe-jpg").checked = false;
+      d.getElementById("pe-raw").checked = true;
+      d.getElementById("pe-jpg").dispatchEvent(new w.Event("change", { bubbles: true }));
+      await wait(500);
+      var note = d.getElementById("wm-note").textContent;
+      chk("只勾 RAW 时提示按原图复制", /原图复制/.test(note), note);
+      w.__FURIX__.closeProjectExport();
+      await wait(100);
+      w.__FURIX__.openExport("all");
+      await wait(700);
+      var em = d.getElementById("export-modal");
+      chk("散片导出打开", !em.hidden);
+      chk("预览栏搬回散片导出", !!em.querySelector(".export-preview"));
+      chk("预览再次只有一份", d.querySelectorAll(".export-preview").length === 1);
+      chk("无报错", w.__errs.length === 0, w.__errs);
+    },
+
+    // 水印预设：保存 / 应用 / 另存为 / 重命名 / 重名拒绝 / 删除 / logo 原图跨刷新恢复
+    async wmPresets() {
+      var w = frame.contentWindow, d = frame.contentDocument;
+      installErrorHook(w);
+      await wait(700);
+      d.getElementById("btn-export").click();
+      await wait(900);
+      chk("水印预设控件在位", !!d.getElementById("wm-preset") && !!d.getElementById("wm-preset-save") && !!d.getElementById("wm-preset-saveas") && !!d.getElementById("wm-preset-rename") && !!d.getElementById("wm-preset-delete"));
+      var textInput = d.getElementById("wm-text");
+      textInput.value = "@客户A";
+      textInput.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await wait(200);
+      d.getElementById("wm-preset-save").click();
+      await wait(200);
+      chk("无预设时保存会弹命名框", !d.getElementById("preset-modal").hidden);
+      d.getElementById("preset-name").value = "客户A";
+      d.getElementById("preset-ok").click();
+      await wait(600);
+      var storedA = JSON.parse(w.localStorage.getItem("furix.watermark.presets.v1") || "[]");
+      chk("预设写入 localStorage", storedA.length === 1 && storedA[0].name === "客户A", storedA.map(function (p) { return p.name; }));
+      chk("预设含全部文字设置", !!(storedA[0] && storedA[0].data.text === "@客户A" && storedA[0].data.textOn === true && storedA[0].data.anchor === "bottom-right"));
+      chk("保存后自动选中预设", d.getElementById("wm-preset").value === storedA[0].id);
+      chk("选中预设后可重命名/删除", !d.getElementById("wm-preset-rename").disabled && !d.getElementById("wm-preset-delete").disabled);
+      textInput.value = "@别的";
+      textInput.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await wait(150);
+      var sel = d.getElementById("wm-preset");
+      sel.value = storedA[0].id;
+      sel.dispatchEvent(new w.Event("change", { bubbles: true }));
+      await wait(500);
+      chk("选预设恢复文字", w.__FURIX__.watermark.text === "@客户A" && textInput.value === "@客户A", [w.__FURIX__.watermark.text, textInput.value]);
+      d.getElementById("wm-preset-saveas").click();
+      await wait(200);
+      chk("另存为弹窗预填副本名", /副本$/.test(d.getElementById("preset-name").value), d.getElementById("preset-name").value);
+      d.getElementById("preset-name").value = "客户B";
+      d.getElementById("preset-ok").click();
+      await wait(500);
+      var storedB = JSON.parse(w.localStorage.getItem("furix.watermark.presets.v1") || "[]");
+      chk("另存为写入第二套预设", storedB.length === 2 && storedB.some(function (p) { return p.name === "客户B"; }));
+      d.getElementById("wm-preset-rename").click();
+      await wait(200);
+      d.getElementById("preset-name").value = "客户C";
+      d.getElementById("preset-ok").click();
+      await wait(300);
+      var storedC = JSON.parse(w.localStorage.getItem("furix.watermark.presets.v1") || "[]");
+      chk("重命名生效", storedC.length === 2 && storedC.some(function (p) { return p.name === "客户C"; }) && !storedC.some(function (p) { return p.name === "客户B"; }));
+      d.getElementById("wm-preset-saveas").click();
+      await wait(200);
+      d.getElementById("preset-name").value = "客户A";
+      d.getElementById("preset-ok").click();
+      await wait(200);
+      chk("重名会被拒绝", !d.getElementById("preset-modal").hidden && /已有同名预设/.test(d.getElementById("preset-note").textContent) && JSON.parse(w.localStorage.getItem("furix.watermark.presets.v1") || "[]").length === 2);
+      d.getElementById("preset-cancel").click();
+      await wait(100);
+      d.getElementById("wm-preset-delete").click();
+      await wait(150);
+      var delBtn = d.querySelector('#collide-actions button[data-key="delete"]');
+      chk("删除前会确认", !!delBtn && !d.getElementById("collide-modal").hidden);
+      if (delBtn) delBtn.click();
+      await wait(300);
+      var storedD = JSON.parse(w.localStorage.getItem("furix.watermark.presets.v1") || "[]");
+      chk("删除预设只剩一套", storedD.length === 1 && storedD[0].name === "客户A", storedD.map(function (p) { return p.name; }));
+      sel.value = storedD[0].id;
+      sel.dispatchEvent(new w.Event("change", { bubbles: true }));
+      await wait(400);
+      d.getElementById("wm-logo-on").click();
+      await wait(100);
+      var pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNgeH4EhCAUACuyBq2dtmSKAAAAAElFTkSuQmCC";
+      w.eval("(function(){ var bin=atob('" + pngB64 + "'); var u=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); var f=new File([u],'logo.png',{type:'image/png'}); var dt=new DataTransfer(); dt.items.add(f); var inp=document.getElementById('wm-logo-file'); inp.files=dt.files; inp.dispatchEvent(new Event('change',{bubbles:true})); })()");
+      await wait(700);
+      chk("选 logo 后读进内存", !!w.__FURIX__.watermark.logo && w.__FURIX__.watermark.logoName === "logo.png", w.__FURIX__.watermark.logoName);
+      d.getElementById("wm-preset-save").click();
+      await wait(500);
+      var storedE = JSON.parse(w.localStorage.getItem("furix.watermark.presets.v1") || "[]");
+      var savedLogoPreset = storedE.find(function (p) { return p.name === "客户A"; });
+      chk("预设记住 logo 信息", !!(savedLogoPreset && savedLogoPreset.data.logoOn === true && savedLogoPreset.data.logoName === "logo.png"), savedLogoPreset && savedLogoPreset.data);
+      var logosStored = JSON.parse(w.localStorage.getItem("furix.watermark.logos.v1") || "{}");
+      var rec = logosStored["preset:" + (savedLogoPreset ? savedLogoPreset.id : "none")];
+      chk("logo 原图存进本机存储", !!(rec && rec.name === "logo.png" && /^data:image\/png;base64,/.test(rec.dataUrl || "")), rec ? { name: rec.name, len: (rec.dataUrl || "").length } : null);
+      await loadFrame("../index.html?demo=1");
+      await wait(900);
+      var w2 = frame.contentWindow, d2 = frame.contentDocument;
+      installErrorHook(w2);
+      var names = Array.prototype.map.call(d2.getElementById("wm-preset").options, function (o) { return o.textContent; });
+      chk("刷新后预设仍在", names.indexOf("客户A") > -1, names);
+      var restored = !!w2.__FURIX__.watermark.logo;
+      for (var r = 0; r < 15 && !restored; r += 1) {
+        await wait(200);
+        restored = !!w2.__FURIX__.watermark.logo;
+      }
+      chk("刷新后当前 logo 自动恢复", restored && w2.__FURIX__.watermark.logoName === "logo.png", w2.__FURIX__.watermark.logoName);
+      d2.getElementById("btn-export").click();
+      await wait(800);
+      d2.getElementById("wm-logo-clear").click();
+      await wait(200);
+      chk("清除当前 logo", !w2.__FURIX__.watermark.logo);
+      var sel2 = d2.getElementById("wm-preset");
+      sel2.value = savedLogoPreset.id;
+      sel2.dispatchEvent(new w2.Event("change", { bubbles: true }));
+      var back = false;
+      for (var j = 0; j < 15 && !back; j += 1) {
+        await wait(200);
+        back = !!w2.__FURIX__.watermark.logo;
+      }
+      chk("选预设能恢复 logo 原图", back && w2.__FURIX__.watermark.logoName === "logo.png", w2.__FURIX__.watermark.logoName);
+      chk("无报错", w.__errs.length === 0 && w2.__errs.length === 0, w.__errs.concat(w2.__errs));
     }
   };
 
   if (CASES.exportModal) CASES.exportModal.url = "../index.html?demo=1";
+  if (CASES.wmPresets) CASES.wmPresets.url = "../index.html?demo=1";
   var run = CASES[name];
   if (run && run.url) url = run.url;
   if (!run) {

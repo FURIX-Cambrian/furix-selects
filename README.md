@@ -7,6 +7,7 @@
 - **交付与台账**：成品集对账、扁平 zip、年度单号、台账统计
 - **省空间**：交付包批量清理、按客户归档（校验后删原图、可恢复）
 - **散片 / 直出**：不建项目直接选片导出，可叠文字或 logo 水印
+- **水印预设**：文字、logo 原图与位置等整套水印可存成多套预设，散片导出和按客户导出共用
 - **大图库**：虚拟滚动 + 缩略图按视口生成 + 磁盘缓存
 - **其它**：重复照片隐藏、旧项目接入、旋转翻转、EXIF 筛选
 
@@ -72,7 +73,7 @@ git add -A && git commit -m "改了什么" && git push
 
 ## 版本
 
-当前 **v3.15**。完整历史见 `使用说明.md` 末尾。
+当前 **v3.16**。完整历史见 `使用说明.md` 末尾。
 
 ## 说明
 
@@ -83,7 +84,7 @@ git add -A && git commit -m "改了什么" && git push
 打标签即触发 GitHub Actions，自动打包并挂到 Release：
 
 ```bash
-git tag v3.15 && git push --tags
+git tag v3.16 && git push --tags
 ```
 
-产物是 `FURIX-v3.15.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。
+产物是 `FURIX-v3.16.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。

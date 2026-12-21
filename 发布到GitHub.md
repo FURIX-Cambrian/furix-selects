@@ -37,21 +37,21 @@ git push
 **现在全自动**：打标签推上去，GitHub Actions 会自己打包并建好 Release。
 
 ```bash
-"D:\DSH\_tools\git\bin\git.exe" tag v3.15
+"D:\DSH\_tools\git\bin\git.exe" tag v3.16
 "D:\DSH\_tools\git\bin\git.exe" push --tags
 ```
 
 等半分钟，打开 https://github.com/FURIX-Cambrian/furix-selects/releases 就能看到
-`FURIX-v3.15.zip`（里面文件夹同名），朋友点一下就能下，解压双击即可，不用装 Git。
+`FURIX-v3.16.zip`（里面文件夹同名），朋友点一下就能下，解压双击即可，不用装 Git。
 
 说明：
 
 - 自动包会**排除** `.github/`、`tests/`、`.server.*`、`*.zip`，只装能跑的东西
-- 包内文件夹名叫 `FURIX-v3.15`（ASCII，避免 Windows 解压乱码）
+- 包内文件夹名叫 `FURIX-v3.16`（ASCII，避免 Windows 解压乱码）
 - 每个标签对应一个 Release，标题就是标签名，说明自动生成
 - 同时会挂上固定名字的 `FURIX.zip` 和 `version.txt`：客户端的「更新选片台」脚本就靠这两个固定地址自动下载
 - 根目录 `VERSION` 必须和标签一致，否则 Actions 会直接报错不发版（改代码时就把 `VERSION`、首页页脚、文档版本号一起改掉）
-- 不需要手动拖 zip 了；本地那份 `FURIX选片台_v3.15.zip` 只留着自己分发用
+- 不需要手动拖 zip 了；本地那份 `FURIX选片台_v3.16.zip` 只留着自己分发用
 
 ## 打新标签（想让版本号也在仓库里留痕）
 

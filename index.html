@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/icon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=v315">
+<link rel="stylesheet" href="styles.css?v=v316">
 </head>
 <body>
 <div class="app no-library" id="app" data-view="grid">
@@ -511,7 +511,7 @@
     </header>
 
     <div class="export-body">
-      <aside class="export-preview">
+      <aside class="export-preview" id="export-preview">
         <div class="export-preview-frame"><canvas id="wm-preview" width="640" height="400"></canvas></div>
         <div class="export-preview-meta">
           <strong id="export-preview-name">—</strong>
@@ -616,6 +616,20 @@
       <div class="wm-host" id="wm-host-export">
       <div class="field wm-field" id="wm-field">
         <div class="field-head"><span class="field-label">水印</span><span class="field-note" id="wm-gate-note">不加水印</span></div>
+        <div class="wm-presets">
+          <label class="input-label">预设
+            <span class="select-wrap full">
+              <select id="wm-preset" aria-label="水印预设"></select>
+              <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
+            </span>
+          </label>
+          <div class="wm-preset-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="wm-preset-save">保存</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="wm-preset-saveas">另存为</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="wm-preset-rename">重命名</button>
+            <button type="button" class="text-btn wm-preset-del" id="wm-preset-delete">删除</button>
+          </div>
+        </div>
         <label class="check">
           <input type="checkbox" id="wm-text-on">
           <span class="check-box"></span>
@@ -793,6 +807,31 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="preset-modal" hidden>
+  <div class="modal preset-modal" role="dialog" aria-modal="true" aria-labelledby="preset-title">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow"><span></span> WATERMARK PRESET</p>
+        <h2 id="preset-title">保存水印预设</h2>
+      </div>
+      <button class="icon-btn" id="preset-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body">
+      <label class="input-label">预设名称
+        <input id="preset-name" type="text" maxlength="40" placeholder="例如：@FURIX 右下角" spellcheck="false" autocomplete="off">
+      </label>
+      <p class="field-help" id="preset-note">文字、logo 与位置等全部水印设置都会放进预设。</p>
+    </div>
+    <footer class="modal-foot">
+      <span class="foot-hint" id="preset-hint">预设保存在本机浏览器里，不上传</span>
+      <div class="foot-actions">
+        <button class="btn btn-ghost" id="preset-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="preset-ok" type="button">保存</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="help-modal" hidden>
   <div class="modal help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
     <header class="modal-head">
@@ -929,7 +968,7 @@
       </section>
     </div>
     <footer class="modal-foot">
-      <span class="foot-hint">FURIX SELECTS · v3.15 · 本地优先的选片工作流</span>
+      <span class="foot-hint">FURIX SELECTS · v3.16 · 本地优先的选片工作流</span>
       <div class="foot-actions"><button class="btn btn-primary" id="help-ok" type="button">开始选片</button></div>
     </footer>
   </div>
@@ -1031,7 +1070,8 @@
       </div>
       <button class="icon-btn" id="project-export-close" type="button" aria-label="关闭">×</button>
     </header>
-    <div class="modal-body">
+    <div class="export-body pe-body">
+      <div class="export-options pe-options">
       <div class="field">
         <div class="field-head"><span class="field-label">范围</span><span class="field-note" id="pe-note"></span></div>
         <div class="seg" id="pe-scope" role="group" aria-label="导出范围">
@@ -1086,6 +1126,11 @@
       </div>
 
       <div class="wm-host" id="wm-host-pe"></div>
+      <div class="export-note">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.2c0 4.4-2.9 8.1-7 9.3-4.1-1.2-7-4.9-7-9.3V6z"/><path d="m9 12 2 2 4-4"/></svg>
+        按客户导出只写入项目文件夹，照片不会上传。
+      </div>
+      </div>
     </div>
     <footer class="modal-foot">
       <span class="foot-hint">自动创建客户文件夹；重名自动加后缀</span>
@@ -1358,7 +1403,7 @@
 <input type="file" id="file-input" webkitdirectory multiple hidden>
 <input type="file" id="json-input" accept="application/json,.json" hidden>
 
-<script src="js/core.js?v=v315"></script>
-<script src="js/app.js?v=v315"></script>
+<script src="js/core.js?v=v316"></script>
+<script src="js/app.js?v=v316"></script>
 </body>
 </html>
