@@ -4,6 +4,22 @@
 set -e
 cd "$(dirname "$0")"
 
+# 启动时顺手检查更新（FURIX_NO_UPDATE_CHECK=1 可跳过）
+if [ -z "$FURIX_NO_UPDATE_CHECK" ] && [ -f "./updater.sh" ]; then
+  . "./updater.sh"
+  LOCAL_VERSION=$(furix_local_version)
+  REMOTE_VERSION=$(furix_remote_version)
+  if [ -n "$REMOTE_VERSION" ] && furix_version_newer "$LOCAL_VERSION" "$REMOTE_VERSION"; then
+    if furix_confirm "发现新版本 v$REMOTE_VERSION（当前 v${LOCAL_VERSION:-未知}）。现在更新吗？更新时会短暂关闭选片台，照片和项目文件不受影响。"; then
+      if furix_apply_update "$REMOTE_VERSION"; then
+        echo "已更新到 v$REMOTE_VERSION"
+      else
+        furix_message "更新失败，已继续用旧版本启动。"
+      fi
+    fi
+  fi
+fi
+
 PORT=""
 if [ -f .server.json ]; then
   OLD_PORT=$(/usr/bin/python3 - <<'PY' 2>/dev/null || true

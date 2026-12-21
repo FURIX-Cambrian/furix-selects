@@ -1,4 +1,4 @@
-﻿name: 打包发布
+name: 打包发布
 
 # 打标签（v*）时自动把可运行目录打成 zip，挂到对应的 Release 上。
 # 这样仓库里只有源码，下载页（Releases）上永远是打包好的成品。
@@ -17,6 +17,16 @@ jobs:
     steps:
       - name: 检出
         uses: actions/checkout@v4
+
+      - name: 校验版本号
+        run: |
+          set -e
+          VER="${GITHUB_REF_NAME#v}"
+          FILE_VER="$(tr -d ' \r\n' < VERSION)"
+          if [ "$FILE_VER" != "$VER" ]; then
+            echo "::error::VERSION 文件是 $FILE_VER，但标签是 $GITHUB_REF_NAME；两者一致才能发版（手动触发请选标签）"
+            exit 1
+          fi
 
       - name: 打成 zip
         run: |
@@ -40,7 +50,10 @@ jobs:
             ./ "dist/${NAME}/"
           cd dist
           zip -r -q "../FURIX-v${VER}.zip" "${NAME}"
-          ls -lh "../FURIX-v${VER}.zip"
+          # 固定名字的附件：自动更新脚本固定下载这两个
+          cp "../FURIX-v${VER}.zip" "../FURIX.zip"
+          printf '%s\n' "${VER}" > "../version.txt"
+          ls -lh "../FURIX-v${VER}.zip" "../FURIX.zip" "../version.txt"
 
       - name: 上传到 Release
         uses: softprops/action-gh-release@v2
@@ -48,7 +61,10 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           generate_release_notes: true
-          files: FURIX-v*.zip
+          files: |
+            FURIX-v*.zip
+            FURIX.zip
+            version.txt
           body: |
             下载 `FURIX-${{ github.ref_name }}.zip`（解压后文件夹名是 `FURIX-${{ github.ref_name }}`），然后：
 
@@ -56,3 +72,5 @@ jobs:
             - macOS：双击 `启动选片台.command`（首次可能需要在终端 `chmod +x`）
 
             需要 Chrome / Edge 与 Python 3。照片不上传，全部在本机处理。
+
+            **以后更新**：在 v3.15 或更新版本上，双击安装目录里的 `更新选片台.cmd`（macOS 是 `更新选片台.command`）即可；每次启动选片台也会自动检查新版本并询问。`FURIX.zip` 和 `version.txt` 是自动更新用的固定附件，不用手动下载。

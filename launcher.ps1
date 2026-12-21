@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $statePath = Join-Path $root '.server.json'
@@ -31,6 +31,32 @@ function Open-Browser([string]$url) {
     }
   }
   Start-Process $url
+}
+
+# 启动时顺手检查更新：有新版本会询问，确认后原地更新，再继续启动。
+# 设置 FURIX_NO_UPDATE_CHECK=1 可跳过。更新检查失败不拦启动。
+try {
+  if (-not $env:FURIX_NO_UPDATE_CHECK) {
+    $updateScript = Join-Path $root 'updater.ps1'
+    if (Test-Path -LiteralPath $updateScript) {
+      . $updateScript
+      $pending = Test-FurixUpdateAvailable -Root $root
+      if ($pending) {
+        $localLabel = '未知'
+        if ($pending.Local) { $localLabel = 'v' + $pending.Local }
+        $prompt = '发现新版本 v' + $pending.Version + '（当前 ' + $localLabel + '）。' + "`n`n" + '是否现在更新？更新时会短暂关闭选片台，照片和项目文件不受影响。'
+        if (Confirm-FurixUpdate -Message $prompt) {
+          if (Invoke-FurixUpdate -Root $root -ZipUrl $pending.ZipUrl -Version $pending.Version) {
+            Write-Output ('已更新到 v' + $pending.Version)
+          } else {
+            Show-ErrorBox '更新失败，已继续用旧版本启动。'
+          }
+        }
+      }
+    }
+  }
+} catch {
+  # 没网 / GitHub 打不开 / 更新异常，都不影响正常启动
 }
 
 # Reuse a server that this launcher already started.

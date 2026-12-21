@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """FURIX 选片台 · 冒烟测试
 
@@ -135,6 +135,34 @@ def static_checks():
         footer and doc_ver and readme_ver and footer.group(1) == doc_ver.group(1) == readme_ver.group(1),
         [footer and footer.group(1), doc_ver and doc_ver.group(1), readme_ver and readme_ver.group(1)],
     )
+
+    # 版本号唯一出处：VERSION 文件（发版时 Actions 也会校验它和标签一致）
+    try:
+        version_file = open(os.path.join(ROOT, "VERSION"), encoding="utf-8").read().strip().lstrip("vV")
+    except OSError:
+        version_file = ""
+    add(
+        "VERSION 与首页页脚一致",
+        bool(footer) and version_file == footer.group(1).lstrip("vV"),
+        [version_file, footer and footer.group(1)],
+    )
+
+    # 一键更新脚本在位（v3.15）
+    for name, label in [
+        ("更新选片台.cmd", "Windows 一键更新入口在"),
+        ("updater.ps1", "Windows 更新逻辑在"),
+        ("更新选片台.command", "macOS 一键更新入口在"),
+        ("updater.sh", "macOS 更新逻辑在"),
+    ]:
+        add(label, os.path.isfile(os.path.join(ROOT, name)))
+
+    launcher = open(os.path.join(ROOT, "launcher.ps1"), encoding="utf-8-sig").read()
+    add("Windows 启动器会检查更新", "Test-FurixUpdateAvailable" in launcher)
+    mac_launcher = open(os.path.join(ROOT, "启动选片台.command"), encoding="utf-8").read()
+    add("macOS 启动器会检查更新", "furix_version_newer" in mac_launcher)
+
+    workflow = open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8").read()
+    add("发布流程上传固定名 FURIX.zip 与 version.txt", "FURIX.zip" in workflow and "version.txt" in workflow)
 
     # 资源引用带版本号（避免缓存旧文件）
     add(

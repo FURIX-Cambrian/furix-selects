@@ -1,4 +1,4 @@
-﻿# FURIX SELECTS · 选片台
+# FURIX SELECTS · 选片台
 
 一个跑在本机浏览器里的照片选片工作台：从 SD 卡分拣到按客户交付，全流程本地完成，不上传照片。
 
@@ -25,6 +25,12 @@ chmod +x 启动选片台.command 停止选片台.command
 
 两个平台都是：起一个只监听 `127.0.0.1` 的静态服务（端口 8731–8799 里挑一个空闲的），再用浏览器的应用窗口打开。服务信息记在 `.server.json`，再次启动会复用。
 
+## 更新
+
+- 双击 `更新选片台.cmd`（macOS：`更新选片台.command`）：从 GitHub 最新 Release 下载 `FURIX.zip` 并覆盖程序文件，然后重启
+- 每次启动也会自动检查新版本，发现更新的会弹窗询问
+- 只覆盖程序文件，不删除安装目录里的其他东西；没网 / 检查失败直接跳过，不影响启动
+
 ## 目录
 
 ```
@@ -34,8 +40,10 @@ js/core.js            标记、筛选、XMP、ZIP、EXIF/RAW、图像与水印�
 js/app.js             图库、项目、回传、交付、台账、归档等交互
 demo/                 示例图库
 launcher.ps1 / stop.ps1           Windows 启动器
-启动选片台.cmd / 停止选片台.cmd     Windows 双击入口
-启动选片台.command / 停止选片台.command  macOS 双击入口
+updater.ps1 / updater.sh          更新器（下载 FURIX.zip 并覆盖程序文件）
+VERSION                           当前版本号（发版时与标签、页脚一致）
+启动选片台.cmd / 停止选片台.cmd / 更新选片台.cmd     Windows 双击入口
+启动选片台.command / 停止选片台.command / 更新选片台.command  macOS 双击入口
 push.ps1 / 推送更新.cmd           一键提交并推送到 GitHub（Windows 双击）
 使用说明.md            完整文档（含版本历史）
 ```
@@ -64,7 +72,7 @@ git add -A && git commit -m "改了什么" && git push
 
 ## 版本
 
-当前 **v3.14**。完整历史见 `使用说明.md` 末尾。
+当前 **v3.15**。完整历史见 `使用说明.md` 末尾。
 
 ## 说明
 
@@ -75,7 +83,7 @@ git add -A && git commit -m "改了什么" && git push
 打标签即触发 GitHub Actions，自动打包并挂到 Release：
 
 ```bash
-git tag v3.14 && git push --tags
+git tag v3.15 && git push --tags
 ```
 
-产物是 `FURIX-v3.14.zip`（不含 `.github/`、`tests/`、`.server.*`）。
+产物是 `FURIX-v3.15.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。
