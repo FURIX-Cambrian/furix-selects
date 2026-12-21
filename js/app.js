@@ -357,6 +357,12 @@ const RECENT_HUB_MAX = 5;
     peJpg: $("#pe-jpg"),
     peFormat: $("#pe-format"),
     peFormatNote: $("#pe-format-note"),
+    peSize: $("#pe-size"),
+    peQuality: $("#pe-quality"),
+    peQualityVal: $("#pe-quality-val"),
+    peSizeNote: $("#pe-size-note"),
+    peSizeLabel: $("#pe-size-label"),
+    peQualityLabel: $("#pe-quality-label"),
     peCollision: $("#pe-collision"),
     wmField: $("#wm-field"),
     wmHostExport: $("#wm-host-export"),
@@ -490,6 +496,8 @@ const RECENT_HUB_MAX = 5;
     mode: "copy",
     naming: "original",
     collision: "ask",
+    size: 2560,
+    quality: 92,
     busy: false,
     cancel: false,
     lastCount: 0
@@ -542,6 +550,19 @@ const RECENT_HUB_MAX = 5;
       if (prefs.sort) state.sort = prefs.sort;
       if (typeof prefs.inspector === "boolean") state.inspector = prefs.inspector;
       if (typeof prefs.hideDuplicates === "boolean") state.hideDuplicates = prefs.hideDuplicates;
+      const sizes = [0, 4096, 2560, 2048, 1600, 1200];
+      if (prefs.exportSize != null && sizes.includes(Number(prefs.exportSize))) {
+        ex.size = Number(prefs.exportSize);
+      }
+      if (Number(prefs.exportQuality)) {
+        ex.quality = F.clamp(Math.round(Number(prefs.exportQuality)), 60, 100);
+      }
+      if (prefs.peSize != null && sizes.includes(Number(prefs.peSize))) {
+        pe.size = Number(prefs.peSize);
+      }
+      if (Number(prefs.peQuality)) {
+        pe.quality = F.clamp(Math.round(Number(prefs.peQuality)), 60, 100);
+      }
     } catch (err) {
       /* ignore */
     }
@@ -555,7 +576,11 @@ const RECENT_HUB_MAX = 5;
           thumbSize: state.thumbSize,
           sort: state.sort,
           inspector: state.inspector,
-          hideDuplicates: state.hideDuplicates
+          hideDuplicates: state.hideDuplicates,
+          exportSize: ex.size,
+          exportQuality: ex.quality,
+          peSize: pe.size,
+          peQuality: pe.quality
         })
       );
     } catch (err) {
@@ -567,6 +592,9 @@ const RECENT_HUB_MAX = 5;
     el.sort.value = state.sort;
     setThumbSize(state.thumbSize, false);
     el.app.classList.toggle("inspector-hidden", !state.inspector);
+    if (el.exportSize) el.exportSize.value = String(ex.size);
+    if (el.exportQuality) el.exportQuality.value = String(ex.quality);
+    if (el.qualityVal) el.qualityVal.textContent = String(ex.quality);
   }
 
   function setThumbSize(size, persist) {
@@ -1805,7 +1833,15 @@ const RECENT_HUB_MAX = 5;
 
   /* ---------- project export ---------- */
 
-  const pe = { busy: false, cancel: false, scope: "view", format: "jpeg", collision: "ask" };
+  const pe = {
+    busy: false,
+    cancel: false,
+    scope: "view",
+    format: "jpeg",
+    collision: "ask",
+    size: 0,
+    quality: 92
+  };
 
   function peScopePhotos(scope) {
     switch (scope) {
@@ -1817,6 +1853,17 @@ const RECENT_HUB_MAX = 5;
       default:
         return state.visible.slice();
     }
+  }
+
+  // 按客户导出自己的水印参数：格式 / 尺寸 / 质量都用这个弹窗里的设置，不借用散片导出
+  function peWatermarkOptions() {
+    const mark = wmOptions();
+    Object.assign(mark, {
+      format: pe.format === "png" ? "png" : pe.format === "webp" ? "webp" : "jpeg",
+      maxEdge: Number(pe.size) || 0,
+      quality: Number(pe.quality) || 92
+    });
+    return mark;
   }
 
   function pePlan() {
@@ -1931,6 +1978,28 @@ const RECENT_HUB_MAX = 5;
       el.peFormatNote.textContent = wm.enabled
         ? "水印输出成这个格式（RAW 仍按原图复制）"
         : "先勾水印才生效；不加水印就是原样复制";
+    }
+    const wmOn = !!wm.enabled;
+    const pePng = (pe.format || "jpeg") === "png";
+    if (el.peSize) {
+      el.peSize.value = String(pe.size);
+      el.peSize.disabled = !wmOn;
+    }
+    if (el.peQuality) {
+      el.peQuality.value = String(pe.quality);
+      el.peQuality.disabled = !wmOn || pePng;
+    }
+    if (el.peQualityVal) el.peQualityVal.textContent = pePng ? "—" : String(pe.quality);
+    if (el.peSizeLabel) el.peSizeLabel.classList.toggle("is-disabled", !wmOn);
+    if (el.peQualityLabel) {
+      el.peQualityLabel.classList.toggle("is-disabled", !wmOn || pePng);
+    }
+    if (el.peSizeNote) {
+      el.peSizeNote.textContent = wmOn
+        ? pePng
+          ? "水印输出成这个尺寸；PNG 无损不用质量；RAW 仍按原图复制"
+          : "水印输出成这个尺寸与质量；RAW 仍按原图复制"
+        : "加水印时生效；不加水印或 RAW 都原样复制";
     }
     el.peStart.disabled = !plan.fileCount || pe.busy;
     el.peStart.textContent = plan.fileCount ? "导出 " + plan.fileCount + " 个文件" : "没有可导出的文件";
@@ -2084,8 +2153,7 @@ const RECENT_HUB_MAX = 5;
     }
     const selectionDir = el.peTarget.value === "selection" ? "选图集" : "";
     const peFormat = pe.format === "png" ? "png" : pe.format === "webp" ? "webp" : "jpeg";
-    const mark = wmOptions();
-    Object.assign(mark, { format: peFormat });
+    const mark = peWatermarkOptions();
     const hasMark = wm.enabled && !!(String(mark.text || "").trim() || mark.logo);
     let dupPolicy = pe.collision || "ask";
     if (dupPolicy === "ask") {
@@ -9195,8 +9263,8 @@ const RECENT_HUB_MAX = 5;
       logoAnchor: wm.logoAnchor,
       logoInset: wm.logoInset,
       logoOpacity: wm.logoOpacity,
-      maxEdge: Number(el.exportSize.value) || 0,
-      quality: Number(el.exportQuality.value) || 92
+      maxEdge: Number(ex.size) || 0,
+      quality: Number(ex.quality) || 92
     };
   }
 
@@ -9563,12 +9631,13 @@ const RECENT_HUB_MAX = 5;
     const prefixDisabled = ex.naming !== "prefix-seq";
     el.exportPrefix.disabled = prefixDisabled;
     el.prefixField.classList.toggle("is-disabled", prefixDisabled);
-    el.qualityVal.textContent = el.exportQuality.value;
-    // PNG 是无损，质量滑块对它没意义
+    el.exportSize.value = String(ex.size);
     if (el.exportQuality) {
+      el.exportQuality.value = String(ex.quality);
+      // PNG 是无损，质量滑块对它没意义
       const pngMode = ex.mode === "png";
       el.exportQuality.disabled = pngMode;
-      el.qualityVal.textContent = pngMode ? "—" : el.exportQuality.value;
+      el.qualityVal.textContent = pngMode ? "—" : String(ex.quality);
     }
     updateWatermarkUI();
     updateExportSummary();
@@ -9595,8 +9664,7 @@ const RECENT_HUB_MAX = 5;
       rotatedCount && !wm.enabled && ex.mode === "copy"
         ? " · " + rotatedCount + " 张有旋转，复制模式不改像素（XMP 里写了方向）"
         : "";
-    const sizeLabel =
-      el.exportSize.value === "0" ? "原图尺寸（不缩放）" : "长边 " + el.exportSize.value + " px";
+    const sizeLabel = ex.size === 0 ? "原图尺寸（不缩放）" : "长边 " + ex.size + " px";
     const wmLabel = wm.textOn && wm.logoOn
       ? "双水印（文字 + 图片）"
       : wm.textOn
@@ -9612,11 +9680,13 @@ const RECENT_HUB_MAX = 5;
             : " · 同名会先问你";
     el.exportFootHint.textContent =
       (wm.enabled
-        ? wmLabel + " 导出 JPEG · " + sizeLabel + " · 质量 " + el.exportQuality.value +
+        ? wmLabel + " 导出 " + (ex.mode === "png" ? "PNG" : ex.mode === "webp" ? "WebP" : "JPEG") +
+          " · " + sizeLabel +
+          (ex.mode === "png" ? "" : " · 质量 " + ex.quality) +
           (wmCopy ? " · " + wmCopy + " 张无法加水印（原图复制）" : "")
         : (ex.mode === "copy"
             ? "复制模式保留原始文件与画质"
-            : sizeLabel + " · 质量 " + el.exportQuality.value) +
+            : sizeLabel + (ex.mode === "png" ? "" : " · 质量 " + ex.quality)) +
           (ex.mode !== "copy" && rawCount
             ? " · " + rawCount + " 张 RAW 按原件复制"
             : "")) +
@@ -9637,8 +9707,8 @@ const RECENT_HUB_MAX = 5;
       watermark: wm.enabled && hasMark ? mark : null,
       naming: ex.naming,
       prefix: F.sanitizeFileName(el.exportPrefix.value || "FURIX", "FURIX"),
-      maxEdge: Number(el.exportSize.value) || 0,
-      quality: Number(el.exportQuality.value) || 92,
+      maxEdge: Number(ex.size) || 0,
+      quality: Number(ex.quality) || 92,
       collision: ex.collision,
       subfolders: el.exportSubfolders.checked,
       xmp: el.exportXmp.checked
@@ -10998,6 +11068,20 @@ const RECENT_HUB_MAX = 5;
     }
     el.peJpg.addEventListener("change", updatePeUI);
     el.peRaw.addEventListener("change", updatePeUI);
+    if (el.peSize) {
+      el.peSize.addEventListener("change", () => {
+        pe.size = Number(el.peSize.value) || 0;
+        savePrefs();
+        updatePeUI();
+      });
+    }
+    if (el.peQuality) {
+      el.peQuality.addEventListener("input", () => {
+        pe.quality = F.clamp(Number(el.peQuality.value) || 92, 60, 100);
+        if (el.peQualityVal) el.peQualityVal.textContent = String(pe.quality);
+        savePrefs();
+      });
+    }
     el.peStart.addEventListener("click", runProjectExport);
     el.peStop.addEventListener("click", () => {
       if (!pe.busy) return;
@@ -11263,16 +11347,17 @@ const RECENT_HUB_MAX = 5;
       updateExportUI();
     });
     el.exportQuality.addEventListener("input", () => {
-      el.qualityVal.textContent = el.exportQuality.value;
-    // PNG 是无损，质量滑块对它没意义
-    if (el.exportQuality) {
-      const pngMode = ex.mode === "png";
-      el.exportQuality.disabled = pngMode;
-      el.qualityVal.textContent = pngMode ? "—" : el.exportQuality.value;
-    }
+      ex.quality = F.clamp(Number(el.exportQuality.value) || 92, 60, 100);
+      el.exportQuality.value = String(ex.quality);
+      el.qualityVal.textContent = String(ex.quality);
+      savePrefs();
       updateExportSummary();
     });
-    el.exportSize.addEventListener("change", updateExportSummary);
+    el.exportSize.addEventListener("change", () => {
+      ex.size = Number(el.exportSize.value) || 0;
+      savePrefs();
+      updateExportSummary();
+    });
     el.exportGo.addEventListener("click", handleExportGo);
     el.exportCollision.addEventListener("click", (event) => {
       const btn = event.target.closest("button[data-collision]");
@@ -11566,6 +11651,7 @@ const RECENT_HUB_MAX = 5;
     updateProjectUI: updateProjectUI,
     openProjectExport: openProjectExport,
     runProjectExport: runProjectExport,
+    peWatermarkOptions: peWatermarkOptions,
     suggestSessions: suggestSessions,
     clientForPhoto: clientForPhoto,
     sessionForPhoto: sessionForPhoto,

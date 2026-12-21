@@ -191,6 +191,8 @@ def static_checks():
         ('id="export-preview"', "导出预览栏可搬动"),
         ('id="wm-preset"', "水印面板有预设下拉"),
         ('id="preset-modal"', "水印预设命名弹窗在位"),
+        ('id="pe-size"', "按客户导出有尺寸选项"),
+        ('id="pe-quality"', "按客户导出有质量选项"),
     ]:
         add(label, marker in html)
 
@@ -206,6 +208,7 @@ def static_checks():
         ("function wmCommitPreset", "水印预设保存逻辑在"),
         ("function placePreview", "预览栏可在导出弹窗间搬动"),
         ("function wmPreviewContext", "按客户导出预览取图逻辑在"),
+        ("function peWatermarkOptions", "按客户导出独立尺寸/质量参数在"),
     ]:
         add(label, marker in js)
 

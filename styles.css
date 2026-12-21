@@ -5433,3 +5433,6 @@ input[type="range"]::-moz-range-thumb {
 #collide-modal {
   z-index: 120;
 }
+.input-label select:disabled {
+  cursor: not-allowed;
+}

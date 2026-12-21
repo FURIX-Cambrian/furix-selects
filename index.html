@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/icon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=v316">
+<link rel="stylesheet" href="styles.css?v=v317">
 </head>
 <body>
 <div class="app no-library" id="app" data-view="grid">
@@ -968,7 +968,7 @@
       </section>
     </div>
     <footer class="modal-foot">
-      <span class="foot-hint">FURIX SELECTS · v3.16 · 本地优先的选片工作流</span>
+      <span class="foot-hint">FURIX SELECTS · v3.17 · 本地优先的选片工作流</span>
       <div class="foot-actions"><button class="btn btn-primary" id="help-ok" type="button">开始选片</button></div>
     </footer>
   </div>
@@ -1113,6 +1113,28 @@
           <button type="button" data-format="webp">WebP</button>
           <button type="button" data-format="png">PNG（无损）</button>
         </div>
+      </div>
+
+      <div class="field convert-options" id="pe-convert-options">
+        <div class="two-col">
+          <label class="input-label" id="pe-size-label">尺寸
+            <span class="select-wrap full">
+              <select id="pe-size">
+                <option value="0" selected>原图（不限制长边）</option>
+                <option value="4096">4096 px</option>
+                <option value="2560">2560 px</option>
+                <option value="2048">2048 px</option>
+                <option value="1600">1600 px</option>
+                <option value="1200">1200 px</option>
+              </select>
+              <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
+            </span>
+          </label>
+          <label class="input-label" id="pe-quality-label">质量 <span class="range-value" id="pe-quality-val">92</span>
+            <input id="pe-quality" type="range" min="60" max="100" step="1" value="92">
+          </label>
+        </div>
+        <p class="field-help" id="pe-size-note">加水印时生效；不加水印或 RAW 都原样复制</p>
       </div>
 
       <div class="field">
@@ -1403,7 +1425,7 @@
 <input type="file" id="file-input" webkitdirectory multiple hidden>
 <input type="file" id="json-input" accept="application/json,.json" hidden>
 
-<script src="js/core.js?v=v316"></script>
-<script src="js/app.js?v=v316"></script>
+<script src="js/core.js?v=v317"></script>
+<script src="js/app.js?v=v317"></script>
 </body>
 </html>

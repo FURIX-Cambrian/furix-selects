@@ -2,7 +2,7 @@
 
 一个跑在本机浏览器里的照片选片工作台：从 SD 卡分拣到按客户交付，全流程本地完成，不上传照片。
 
-- **项目模式**：项目 + 客户文件夹、场次与客户、JPG+RAW 配对、框选、按客户导出
+- **项目模式**：项目 + 客户文件夹、场次与客户、JPG+RAW 配对、框选、按客户导出（含水印预览、尺寸 / 质量）
 - **客户回传**：客户发来的编号（完整名 / 纯数字 / 后几位）匹配成 RAW，写进 `选图集/`
 - **交付与台账**：成品集对账、扁平 zip、年度单号、台账统计
 - **省空间**：交付包批量清理、按客户归档（校验后删原图、可恢复）
@@ -73,7 +73,7 @@ git add -A && git commit -m "改了什么" && git push
 
 ## 版本
 
-当前 **v3.16**。完整历史见 `使用说明.md` 末尾。
+当前 **v3.17**。完整历史见 `使用说明.md` 末尾。
 
 ## 说明
 
@@ -84,7 +84,7 @@ git add -A && git commit -m "改了什么" && git push
 打标签即触发 GitHub Actions，自动打包并挂到 Release：
 
 ```bash
-git tag v3.16 && git push --tags
+git tag v3.17 && git push --tags
 ```
 
-产物是 `FURIX-v3.16.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。
+产物是 `FURIX-v3.17.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。
