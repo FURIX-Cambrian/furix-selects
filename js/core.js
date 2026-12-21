@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    FURIX SELECTS — core utilities
    Local catalog, filtering, XMP and ZIP helpers.
    ============================================================ */
@@ -1092,14 +1092,15 @@
       canvas.width = swap ? height : width;
       canvas.height = swap ? width : height;
       const ctx = canvas.getContext("2d", { alpha: format === "webp" });
-      if (format === "jpeg") {
+      if (format !== "webp" && format !== "png") {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
       drawOriented(ctx, bitmap, width, height, rotation, !!opts.mirror);
-      const type = format === "webp" ? "image/webp" : "image/jpeg";
+      const type =
+        format === "webp" ? "image/webp" : format === "png" ? "image/png" : "image/jpeg";
       const blob = await new Promise((resolve) => {
         canvas.toBlob(resolve, type, clamp(Number(quality) || 92, 40, 100) / 100);
       });
@@ -1374,8 +1375,110 @@
     ctx.restore();
   }
 
+  /* ---------- PNG / JPEG 的 EXIF 搬运（v3.14） ---------- */
+
+  // 从 JPEG 头部取出 EXIF 的 TIFF 块（APP1 段里 "Exif\0\0" 之后的部分）
+  function jpegExifTiff(bytes) {
+    if (!bytes || bytes.length < 32) return null;
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+    let i = 2;
+    while (i + 4 <= bytes.length) {
+      if (bytes[i] !== 0xff) break;
+      const marker = bytes[i + 1];
+      if (marker === 0xff) {
+        i += 1;
+        continue;
+      }
+      if (marker === 0xda || marker === 0xd9) break;
+      const len = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (len < 2) break;
+      const start = i + 4;
+      const end = i + 2 + len;
+      if (end > bytes.length) break;
+      if (marker === 0xe1 && len > 8 &&
+          bytes[start] === 0x45 && bytes[start + 1] === 0x78 &&
+          bytes[start + 2] === 0x69 && bytes[start + 3] === 0x66 &&
+          bytes[start + 4] === 0x00 && bytes[start + 5] === 0x00) {
+        return bytes.slice(start + 6, end);
+      }
+      i = end;
+    }
+    return null;
+  }
+
+  // 像素已经由 canvas 摆正，EXIF 里的 Orientation 要改成 1，否则看图软件会再转一次
+  function fixExifOrientation(tiff) {
+    try {
+      if (!tiff || tiff.length < 12) return;
+      const little = tiff[0] === 0x49 && tiff[1] === 0x49;
+      const big = tiff[0] === 0x4d && tiff[1] === 0x4d;
+      if (!little && !big) return;
+      const u16 = (o) =>
+        little ? tiff[o] | (tiff[o + 1] << 8) : (tiff[o] << 8) | tiff[o + 1];
+      const u32 = (o) =>
+        little
+          ? (tiff[o] | (tiff[o + 1] << 8) | (tiff[o + 2] << 16) | (tiff[o + 3] << 24)) >>> 0
+          : ((tiff[o] << 24) | (tiff[o + 1] << 16) | (tiff[o + 2] << 8) | tiff[o + 3]) >>> 0;
+      const ifd = u32(4);
+      if (ifd + 2 > tiff.length) return;
+      const count = u16(ifd);
+      for (let k = 0; k < count; k += 1) {
+        const e = ifd + 2 + k * 12;
+        if (e + 12 > tiff.length) break;
+        if (u16(e) === 0x0112) {
+          if (little) {
+            tiff[e + 8] = 1;
+            tiff[e + 9] = 0;
+          } else {
+            tiff[e + 8] = 0;
+            tiff[e + 9] = 1;
+          }
+          return;
+        }
+      }
+    } catch (err) {
+      /* 改不动就算了 */
+    }
+  }
+
+  // 把 eXIf 块插到 IHDR 之后（PNG 签名 8 字节 + IHDR 25 字节 = 33）
+  function insertPngExif(pngBytes, tiff) {
+    const at = 33;
+    if (pngBytes.length < at + 8) return null;
+    if (!(pngBytes[0] === 0x89 && pngBytes[1] === 0x50 && pngBytes[2] === 0x4e && pngBytes[3] === 0x47)) {
+      return null;
+    }
+    const chunk = new Uint8Array(12 + tiff.length);
+    const dv = new DataView(chunk.buffer);
+    dv.setUint32(0, tiff.length);
+    chunk.set([0x65, 0x58, 0x49, 0x66], 4); // "eXIf"
+    chunk.set(tiff, 8);
+    let crc = 0xffffffff;
+    crc = crc32Update(crc, chunk.subarray(4, 8 + tiff.length));
+    dv.setUint32(8 + tiff.length, (crc ^ 0xffffffff) >>> 0);
+    const out = new Uint8Array(pngBytes.length + chunk.length);
+    out.set(pngBytes.subarray(0, at), 0);
+    out.set(chunk, at);
+    out.set(pngBytes.subarray(at), at + chunk.length);
+    return out;
+  }
+
+  // 从原始文件里取出 EXIF（只读前 256KB，够）
+  async function readSourceExif(file) {
+    try {
+      const head = new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer());
+      const tiff = jpegExifTiff(head);
+      if (!tiff) return null;
+      fixExifOrientation(tiff);
+      return tiff;
+    } catch (err) {
+      return null;
+    }
+  }
+
   async function watermarkBlob(file, options) {
     const opts = options || {};
+    const format = opts.format === "png" ? "png" : opts.format === "webp" ? "webp" : "jpeg";
     const bitmap = await bitmapFromFile(file);
     let width = bitmap.width;
     let height = bitmap.height;
@@ -1394,9 +1497,30 @@
     drawOriented(ctx, bitmap, width, height, rotation, !!opts.mirror);
     drawWatermark(ctx, canvas.width, canvas.height, opts);
     const quality = clamp(Number(opts.quality) || 92, 40, 100) / 100;
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    const mime = format === "png" ? "image/png" : format === "webp" ? "image/webp" : "image/jpeg";
+    const q = format === "png" ? undefined : quality;
+    let blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, q));
     if (!blob) throw new Error("水印导出失败");
-    return { blob: blob, width: canvas.width, height: canvas.height };
+    // PNG 默认把 EXIF 搬过去（客户自己修时需要看到机身/镜头/参数）
+    if (format === "png" && opts.keepExif !== false) {
+      try {
+        const tiff = await readSourceExif(file);
+        if (tiff) {
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          const patched = insertPngExif(bytes, tiff);
+          if (patched) blob = new Blob([patched], { type: "image/png" });
+        }
+      } catch (err) {
+        /* 写不进去就保持无 EXIF 的 PNG */
+      }
+    }
+    return {
+      blob: blob,
+      width: canvas.width,
+      height: canvas.height,
+      type: mime,
+      ext: format === "jpeg" ? ".jpg" : "." + format
+    };
   }
 
   F.drawWatermark = drawWatermark;

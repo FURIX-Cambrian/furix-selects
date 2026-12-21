@@ -3941,7 +3941,8 @@ input[type="range"]::-moz-range-thumb {
 
 .mode-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* 四个选项（复制 / JPEG / WebP / PNG）排成 2×2，避免第三个换行后孤零零一个 */
+  grid-template-columns: repeat(2, 1fr);
   gap: 7px;
 }
 

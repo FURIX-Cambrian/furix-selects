@@ -355,6 +355,12 @@ const RECENT_HUB_MAX = 5;
     peClient: $("#pe-client"),
     peTarget: $("#pe-target"),
     peJpg: $("#pe-jpg"),
+    peFormat: $("#pe-format"),
+    peFormatNote: $("#pe-format-note"),
+    peCollision: $("#pe-collision"),
+    wmField: $("#wm-field"),
+    wmHostExport: $("#wm-host-export"),
+    wmHostPe: $("#wm-host-pe"),
     peRaw: $("#pe-raw"),
     peNote: $("#pe-note"),
     peProgress: $("#pe-progress"),
@@ -1802,7 +1808,7 @@ const RECENT_HUB_MAX = 5;
 
   /* ---------- project export ---------- */
 
-  const pe = { busy: false, cancel: false, scope: "view" };
+  const pe = { busy: false, cancel: false, scope: "view", format: "jpeg", collision: "ask" };
 
   function peScopePhotos(scope) {
     switch (scope) {
@@ -1913,6 +1919,22 @@ const RECENT_HUB_MAX = 5;
         (plan.unassigned ? " · " + plan.unassigned + " 张未分配客户" : "");
     }
     el.peNote.textContent = note;
+    if (el.peFormat) {
+      $$("#pe-format button").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.format === (pe.format || "jpeg"));
+        btn.disabled = !wm.enabled;
+      });
+    }
+    if (el.peCollision) {
+      $$("#pe-collision button").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.collision === (pe.collision || "ask"));
+      });
+    }
+    if (el.peFormatNote) {
+      el.peFormatNote.textContent = wm.enabled
+        ? "水印输出成这个格式（RAW 仍按原图复制）"
+        : "先勾水印才生效；不加水印就是原样复制";
+    }
     el.peStart.disabled = !plan.fileCount || pe.busy;
     el.peStart.textContent = plan.fileCount ? "导出 " + plan.fileCount + " 个文件" : "没有可导出的文件";
   }
@@ -1977,6 +1999,8 @@ const RECENT_HUB_MAX = 5;
     el.peJpg.checked = anyJpg;
     el.peRaw.checked = !anyJpg && anyRaw;
     el.peTarget.value = "root";
+    placeWatermark("wm-host-pe");
+    wmSyncInputs();
     updatePeClients();
     resetPeOverlay();
     el.peModal.hidden = false;
@@ -1994,6 +2018,47 @@ const RECENT_HUB_MAX = 5;
     document.body.classList.remove("modal-open");
   }
 
+  // 把水印面板搬到当前打开的那个弹窗里（不复制 DOM，避免 id 重复）
+  function placeWatermark(hostId) {
+    const field = el.wmField || document.getElementById("wm-field");
+    const host = document.getElementById(hostId);
+    if (!field || !host) return;
+    if (field.parentElement !== host) host.appendChild(field);
+  }
+
+  // 按客户导出前先探一遍同名文件（只探不写）
+  async function scanPeConflicts(plan, root, selectionDir, hasMark, format) {
+    const conflicts = [];
+    const seen = new Set();
+    for (const group of plan.groups) {
+      const folderName = group.client.folder || group.client.name;
+      let dir = null;
+      try {
+        dir = await root.getDirectoryHandle(folderName);
+        if (selectionDir) dir = await dir.getDirectoryHandle(selectionDir);
+      } catch (err) {
+        continue;
+      }
+      const existing = await readDirNames(dir);
+      for (const entry of group.files) {
+        const name = entry.file.name || entry.photo.name;
+        let outName = name;
+        if (hasMark && entry.photo.jpgFile && entry.file === entry.photo.jpgFile) {
+          outName =
+            F.baseName(name) +
+            (format === "png" ? ".png" : format === "webp" ? ".webp" : ".jpg");
+        }
+        const key = folderName.toLowerCase() + "/" + outName.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (existing.has(outName.toLowerCase())) {
+          conflicts.push(group.client.name + " / " + outName);
+        }
+      }
+    }
+    return conflicts;
+  }
+
   async function runProjectExport() {
     if (pe.busy || !state.project) return;
     const plan = pePlan();
@@ -2007,6 +2072,39 @@ const RECENT_HUB_MAX = 5;
       return;
     }
     const selectionDir = el.peTarget.value === "selection" ? "选图集" : "";
+    const peFormat = pe.format === "png" ? "png" : pe.format === "webp" ? "webp" : "jpeg";
+    const mark = wmOptions();
+    Object.assign(mark, { format: peFormat });
+    const hasMark = wm.enabled && !!(String(mark.text || "").trim() || mark.logo);
+    let dupPolicy = pe.collision || "ask";
+    if (dupPolicy === "ask") {
+      const conflicts = await scanPeConflicts(plan, root, selectionDir, hasMark, peFormat);
+      if (conflicts.length) {
+        const list = conflicts.slice(0, 6).join("\n");
+        const choice = await askConflictDialog({
+          title: "同名文件",
+          text:
+            "目标文件夹里已经有 " +
+            conflicts.length +
+            " 个同名文件。覆盖会直接替换它们，跳过会保留原文件。",
+          sample:
+            conflicts.length > 6 ? list + "\n…还有 " + (conflicts.length - 6) + " 个" : list,
+          hint: "跳过＝保留原有文件；覆盖＝用这次的替换；另存副本＝加 -2、-3",
+          actions: [
+            { key: "cancel", label: "取消导出", text: true },
+            { key: "skip", label: "跳过" },
+            { key: "suffix", label: "另存副本" },
+            { key: "overwrite", label: "覆盖", primary: true }
+          ]
+        });
+        if (choice === "cancel") return;
+        dupPolicy = ["skip", "suffix", "overwrite"].includes(choice) ? choice : "suffix";
+      } else {
+        dupPolicy = "suffix";
+      }
+    }
+    let skippedDup = 0;
+    let overwritten = 0;
     const total = plan.fileCount;
     const failures = [];
     let written = 0;
@@ -2047,10 +2145,31 @@ const RECENT_HUB_MAX = 5;
           if (pe.cancel) break;
           index += 1;
           try {
-            const desired = entry.file.name || entry.photo.name;
-            const finalName = await uniqueName(dir, desired, used, "");
-            await writeBlob(dir, finalName, entry.file);
-            written += 1;
+            let outBlob = entry.file;
+            let desired = entry.file.name || entry.photo.name;
+            if (hasMark && entry.photo.jpgFile && entry.file === entry.photo.jpgFile) {
+              const orientation = orientationOf(entry.photo);
+              const marked = await F.watermarkBlob(
+                entry.file,
+                Object.assign({}, mark, {
+                  format: peFormat,
+                  rotation: orientation.rotation,
+                  mirror: orientation.mirror
+                })
+              );
+              outBlob = marked.blob;
+              desired =
+                F.baseName(desired) +
+                (marked.ext || (peFormat === "png" ? ".png" : peFormat === "webp" ? ".webp" : ".jpg"));
+            }
+            const finalName = await resolveExportName(dir, { name: desired }, used, "", dupPolicy);
+            if (!finalName) {
+              skippedDup += 1;
+            } else {
+              if (await fileExists(dir, finalName)) overwritten += 1;
+              await writeBlob(dir, finalName, outBlob);
+              written += 1;
+            }
           } catch (err) {
             failures.push(desiredName(entry) + "：" + (err && err.message ? err.message : err));
             if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
@@ -2098,6 +2217,8 @@ const RECENT_HUB_MAX = 5;
         " 个文件已写入 " +
         madeFolders +
         " 个客户文件夹" +
+        (skippedDup ? " · 跳过 " + skippedDup + " 个" : "") +
+        (overwritten ? " · 覆盖 " + overwritten + " 个" : "") +
         (selectionDir ? "（" + selectionDir + "）" : "") +
         (failures.length ? " · " + failures.length + " 个失败：" + failures.slice(0, 2).join(" · ") : "");
       toast("已导出 " + written + " 个文件。", "success", 3800);
@@ -8631,6 +8752,7 @@ const RECENT_HUB_MAX = 5;
 
   function wmOptions() {
     return {
+      format: ex.mode === "png" ? "png" : ex.mode === "webp" ? "webp" : "jpeg",
       text: wm.textOn ? wm.text : "",
       color: wm.color,
       opacity: wm.opacity,
@@ -8683,12 +8805,13 @@ const RECENT_HUB_MAX = 5;
   function updateWatermarkUI() {
     wmSyncInputs();
     const on = wm.enabled;
+    // 水印只禁用「复制原图」：JPEG / WebP / PNG 都能承接水印
     $$("#export-mode button").forEach((btn) => {
-      if (btn.dataset.mode === "jpeg") return;
-      btn.disabled = on;
-      btn.classList.toggle("is-muted", on);
+      const blocked = btn.dataset.mode === "copy";
+      btn.disabled = on && blocked;
+      btn.classList.toggle("is-muted", on && blocked);
     });
-    if (on && ex.mode !== "jpeg") {
+    if (on && ex.mode === "copy") {
       ex.mode = "jpeg";
       $$("#export-mode button").forEach((btn) => {
         btn.classList.toggle("is-active", btn.dataset.mode === "jpeg");
@@ -8903,6 +9026,7 @@ const RECENT_HUB_MAX = 5;
     ex.busy = false;
     ex.cancel = false;
     resetExportOverlay();
+    placeWatermark("wm-host-export");
     wmSyncInputs();
     el.exportModal.hidden = false;
     document.body.classList.add("modal-open");
@@ -8965,6 +9089,12 @@ const RECENT_HUB_MAX = 5;
     el.exportPrefix.disabled = prefixDisabled;
     el.prefixField.classList.toggle("is-disabled", prefixDisabled);
     el.qualityVal.textContent = el.exportQuality.value;
+    // PNG 是无损，质量滑块对它没意义
+    if (el.exportQuality) {
+      const pngMode = ex.mode === "png";
+      el.exportQuality.disabled = pngMode;
+      el.qualityVal.textContent = pngMode ? "—" : el.exportQuality.value;
+    }
     updateWatermarkUI();
     updateExportSummary();
   }
@@ -9028,7 +9158,7 @@ const RECENT_HUB_MAX = 5;
     const mark = wmOptions();
     const hasMark = !!(String(mark.text || "").trim() || mark.logo);
     return {
-      mode: wm.enabled ? "jpeg" : ex.mode,
+      mode: wm.enabled && hasMark ? (ex.mode === "png" ? "png" : ex.mode === "webp" ? "webp" : "jpeg") : ex.mode,
       watermark: wm.enabled && hasMark ? mark : null,
       naming: ex.naming,
       prefix: F.sanitizeFileName(el.exportPrefix.value || "FURIX", "FURIX"),
@@ -9125,10 +9255,10 @@ const RECENT_HUB_MAX = 5;
   // 导出前先探一遍目标文件夹，统计会撞名的文件
   function exportExtension(photo, config) {
     const fallback = photo.ext ? "." + photo.ext : "";
-    if (config.mode === "copy") return fallback;
-    if (config.watermark) return ".jpg";
     if (!photo.previewable || photo.isRaw) return fallback;
-    return config.mode === "webp" ? ".webp" : ".jpg";
+    if (config.mode === "webp") return ".webp";
+    if (config.mode === "png") return ".png";
+    return config.mode === "copy" ? fallback : ".jpg";
   }
 
   async function scanCollisions(dest, photos, config) {
@@ -9266,11 +9396,12 @@ const RECENT_HUB_MAX = 5;
         try {
           if (config.watermark) {
             const result = await F.watermarkBlob(photo.file, Object.assign({}, config.watermark, {
+              format: config.mode === "png" ? "png" : config.mode === "webp" ? "webp" : "jpeg",
               rotation: orientation.rotation,
               mirror: orientation.mirror
             }));
             blob = result.blob;
-            extension = ".jpg";
+            extension = result.ext || (config.mode === "png" ? ".png" : config.mode === "webp" ? ".webp" : ".jpg");
           } else {
             const result = await F.convertImage(
               photo.file,
@@ -10374,6 +10505,22 @@ const RECENT_HUB_MAX = 5;
       updatePeUI();
     });
     el.peClient.addEventListener("change", updatePeUI);
+    if (el.peFormat) {
+      el.peFormat.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-format]");
+        if (!btn || btn.disabled) return;
+        pe.format = btn.dataset.format;
+        updatePeUI();
+      });
+    }
+    if (el.peCollision) {
+      el.peCollision.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-collision]");
+        if (!btn) return;
+        pe.collision = btn.dataset.collision;
+        updatePeUI();
+      });
+    }
     el.peJpg.addEventListener("change", updatePeUI);
     el.peRaw.addEventListener("change", updatePeUI);
     el.peStart.addEventListener("click", runProjectExport);
@@ -10642,6 +10789,12 @@ const RECENT_HUB_MAX = 5;
     });
     el.exportQuality.addEventListener("input", () => {
       el.qualityVal.textContent = el.exportQuality.value;
+    // PNG 是无损，质量滑块对它没意义
+    if (el.exportQuality) {
+      const pngMode = ex.mode === "png";
+      el.exportQuality.disabled = pngMode;
+      el.qualityVal.textContent = pngMode ? "—" : el.exportQuality.value;
+    }
       updateExportSummary();
     });
     el.exportSize.addEventListener("change", updateExportSummary);
@@ -10673,12 +10826,14 @@ const RECENT_HUB_MAX = 5;
       wm.textOn = el.wmTextOn.checked;
       wmRefreshGate();
       wmSave();
+      if (el.peModal && !el.peModal.hidden) updatePeUI();
       updateExportUI();
     });
     el.wmLogoOn.addEventListener("change", () => {
       wm.logoOn = el.wmLogoOn.checked;
       wmRefreshGate();
       wmSave();
+      if (el.peModal && !el.peModal.hidden) updatePeUI();
       updateExportUI();
     });
     el.wmText.addEventListener("input", () => {

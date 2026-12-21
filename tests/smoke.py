@@ -39,7 +39,7 @@ BROWSER_CANDIDATES = [
     "/usr/bin/chromium",
 ]
 
-BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "returnsUi"]
+BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "pngWatermark", "returnsUi"]
 
 
 def find_browser():
@@ -70,7 +70,11 @@ def serve(port):
     return httpd
 
 
-def run_browser_case(browser, port, case, timeout=90):
+# canvas.toBlob 之类的真实异步会消耗虚拟时间，个别用例需要更大的预算
+CASE_BUDGET = {"pngWatermark": 150000}
+
+
+def run_browser_case(browser, port, case, timeout=180):
     profile = tempfile.mkdtemp(prefix="furix-smoke-")
     url = "http://127.0.0.1:%d/tests/probe.html?case=%s" % (port, case)
     cmd = [
@@ -80,7 +84,7 @@ def run_browser_case(browser, port, case, timeout=90):
         "--no-sandbox",
         "--no-first-run",
         "--window-size=1360,900",
-        "--virtual-time-budget=25000",
+        "--virtual-time-budget=%d" % CASE_BUDGET.get(case, 25000),
         "--user-data-dir=" + profile,
         "--dump-dom",
         url,
@@ -152,6 +156,10 @@ def static_checks():
         ('data-action="sync-clients"', "项目菜单有「同步客户文件夹」"),
         ('id="return-dup"', "回传弹窗有「重复项」策略"),
         ('id="collide-actions"', "冲突弹窗按钮由脚本渲染"),
+        ('id="pe-format"', "按客户导出有输出格式"),
+        ('id="pe-collision"', "按客户导出有同名策略"),
+        ('id="wm-host-pe"', "按客户导出能挂水印面板"),
+        ('data-mode="png"', "散片导出有 PNG 选项"),
     ]:
         add(label, marker in html)
 

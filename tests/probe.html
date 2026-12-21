@@ -149,6 +149,73 @@
       chk("横竖字号不同（比例相同）", p.size !== l.size, [p.size, l.size]);
     },
 
+    // 水印输出 PNG + EXIF 搬进 PNG（在探针这一侧造图，避免无头环境下 iframe 里 toBlob 卡住）
+    async pngWatermark() {
+      var w = frame.contentWindow;
+      installErrorHook(w);
+      await wait(400);
+      function tiffOrientation6() {
+        var t = new Uint8Array(8 + 2 + 12 + 4);
+        var dv = new DataView(t.buffer);
+        t[0] = 0x49; t[1] = 0x49; dv.setUint16(2, 42, true); dv.setUint32(4, 8, true);
+        dv.setUint16(8, 1, true);
+        dv.setUint16(10, 0x0112, true); dv.setUint16(12, 3, true); dv.setUint32(14, 1, true);
+        dv.setUint16(18, 6, true); dv.setUint32(22, 0, true);
+        return t;
+      }
+      var canvas = document.createElement("canvas");
+      canvas.width = 120; canvas.height = 90;
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#335"; ctx.fillRect(0, 0, 120, 90);
+      var jpeg = await new Promise(function (r) { canvas.toBlob(r, "image/jpeg", 0.9); });
+      var src = new Uint8Array(await jpeg.arrayBuffer());
+      var tiff = tiffOrientation6();
+      var payloadLen = 6 + tiff.length;
+      var app1 = new Uint8Array(4 + payloadLen);
+      app1[0] = 0xff; app1[1] = 0xe1;
+      app1[2] = (payloadLen + 2) >> 8; app1[3] = (payloadLen + 2) & 0xff;
+      var off = 4;
+      "Exif".split("").forEach(function (c) { app1[off++] = c.charCodeAt(0); });
+      app1[off++] = 0; app1[off++] = 0;
+      app1.set(tiff, off);
+      var withExif = new Uint8Array(src.length + app1.length);
+      withExif.set(src.subarray(0, 2), 0);
+      withExif.set(app1, 2);
+      withExif.set(src.subarray(2), 2 + app1.length);
+      var file = new File([withExif], "x.jpg", { type: "image/jpeg" });
+      var p = await w.Furix.watermarkBlob(file, {
+        format: "png", text: "TEST", fontSize: 10, inset: 4, anchor: "bottom-right", color: "#fff", opacity: 80
+      });
+      var pngBytes = new Uint8Array(await p.blob.arrayBuffer());
+      var dv2 = new DataView(pngBytes.buffer);
+      var pos = 8, exifLen = 0, exifOff = -1;
+      while (pos + 8 <= pngBytes.length) {
+        var len = dv2.getUint32(pos);
+        var type = String.fromCharCode(pngBytes[pos + 4], pngBytes[pos + 5], pngBytes[pos + 6], pngBytes[pos + 7]);
+        if (type === "IDAT") break;
+        if (type === "eXIf") { exifLen = len; exifOff = pos + 8; break; }
+        pos += 12 + len;
+      }
+      var orient = -1;
+      if (exifOff > 0 && exifLen >= 20) {
+        var tdv = new DataView(pngBytes.buffer, exifOff, exifLen);
+        if (tdv.getUint16(0, true) === 0x4949) {
+          var ifd = tdv.getUint32(4, true);
+          var n = tdv.getUint16(ifd, true);
+          for (var k = 0; k < n; k++) {
+            var e = ifd + 2 + k * 12;
+            if (tdv.getUint16(e, true) === 0x0112) orient = tdv.getUint16(e + 8, true);
+          }
+        }
+      }
+      chk("PNG 类型正确", p.blob.type === "image/png", p.blob.type);
+      chk("PNG 后缀 .png", p.ext === ".png", p.ext);
+      chk("PNG 保留原始像素尺寸", (p.width === 90 && p.height === 120) || (p.width === 120 && p.height === 90), [p.width, p.height]);
+      chk("PNG 签名正确", pngBytes[0] === 0x89 && pngBytes[1] === 0x50 && pngBytes[2] === 0x4e && pngBytes[3] === 0x47);
+      chk("PNG 带 eXIf 块", exifLen > 0, exifLen);
+      chk("EXIF Orientation 归 1", orient === 1, orient);
+      chk("无报错", w.__errs.length === 0, w.__errs);
+    },
     // 回传弹窗的重复项控件在位（无需真项目，只查 DOM 与默认值）
     returnsUi() {
       var d = frame.contentDocument;
