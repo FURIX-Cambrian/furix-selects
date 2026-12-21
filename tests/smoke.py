@@ -39,7 +39,7 @@ BROWSER_CANDIDATES = [
     "/usr/bin/chromium",
 ]
 
-BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "pngWatermark", "returnsUi", "pePreview", "wmPresets"]
+BROWSER_CASES = ["load", "hub", "exportModal", "watermark", "pngWatermark", "returnsUi", "pePreview", "wmPresets", "exportJobs", "projectJob"]
 
 
 def find_browser():
@@ -71,7 +71,7 @@ def serve(port):
 
 
 # canvas.toBlob 之类的真实异步会消耗虚拟时间，个别用例需要更大的预算
-CASE_BUDGET = {"pngWatermark": 150000, "wmPresets": 150000}
+CASE_BUDGET = {"pngWatermark": 150000, "wmPresets": 150000, "exportJobs": 150000, "projectJob": 150000}
 
 
 def run_browser_case(browser, port, case, timeout=180):
@@ -193,6 +193,9 @@ def static_checks():
         ('id="preset-modal"', "水印预设命名弹窗在位"),
         ('id="pe-size"', "按客户导出有尺寸选项"),
         ('id="pe-quality"', "按客户导出有质量选项"),
+        ('id="collage-options"', "散片导出有拼图选项"),
+        ('id="collage-gap"', "拼图边距可拖动调节"),
+        ('id="task-dock"', "后台导出任务面板在位"),
     ]:
         add(label, marker in html)
 
@@ -209,8 +212,17 @@ def static_checks():
         ("function placePreview", "预览栏可在导出弹窗间搬动"),
         ("function wmPreviewContext", "按客户导出预览取图逻辑在"),
         ("function peWatermarkOptions", "按客户导出独立尺寸/质量参数在"),
+        ("function enqueueExportJob", "后台导出任务入队在"),
+        ("function createExportWorkerPool", "导出 Worker 池在"),
+        ("function runScatterJob", "散片后台任务在"),
+        ("function runCollageJob", "拼图后台任务在"),
+        ("function runProjectJob", "按客户导出后台任务在"),
     ]:
         add(label, marker in js)
+
+    add("导出 Worker 脚本在位", os.path.isfile(os.path.join(ROOT, "js", "export-worker.js")))
+    core_js = open(os.path.join(ROOT, "js", "core.js"), encoding="utf-8").read()
+    add("core 里有拼图合成", "F.collageBlob = collageBlob" in core_js)
 
     return {"case": "static", "ok": all(c["pass"] for c in checks), "checks": checks}
 

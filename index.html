@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/icon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=v317">
+<link rel="stylesheet" href="styles.css?v=v318">
 </head>
 <body>
 <div class="app no-library" id="app" data-view="grid">
@@ -550,7 +550,78 @@
             <strong>导出 PNG</strong>
             <span>无损，适合客户自己修（体积大）</span>
           </button>
+          <button type="button" data-mode="collage">
+            <strong>拼图导出</strong>
+            <span>并列（每 2 张）或序列网格，边距可调</span>
+          </button>
         </div>
+      </div>
+
+      <div class="field convert-options" id="collage-options" hidden>
+        <div class="field-head"><span class="field-label">拼图</span><span class="field-note" id="collage-note">并列 / 序列</span></div>
+        <div class="seg" id="collage-layout" role="group" aria-label="拼图布局">
+          <button type="button" data-layout="pair" class="is-active">并列（每 2 张）</button>
+          <button type="button" data-layout="sequence">序列（网格）</button>
+        </div>
+        <div class="two-col">
+          <label class="input-label" id="collage-columns-field">列数
+            <span class="select-wrap full">
+              <select id="collage-columns">
+                <option value="1">1 列</option>
+                <option value="2" selected>2 列</option>
+                <option value="3">3 列</option>
+                <option value="4">4 列</option>
+                <option value="5">5 列</option>
+                <option value="6">6 列</option>
+              </select>
+              <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
+            </span>
+          </label>
+          <label class="input-label" id="collage-per-field">每张拼图
+            <span class="select-wrap full">
+              <select id="collage-per">
+                <option value="0" selected>全部拼一张</option>
+                <option value="2">2 张</option>
+                <option value="4">4 张</option>
+                <option value="6">6 张</option>
+                <option value="9">9 张</option>
+                <option value="12">12 张</option>
+              </select>
+              <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
+            </span>
+          </label>
+        </div>
+        <div class="two-col">
+          <label class="input-label">边距 <span class="range-value" id="collage-gap-val">2%</span>
+            <input id="collage-gap" type="range" min="0" max="12" step="0.5" value="2">
+          </label>
+          <label class="input-label">背景
+            <span class="select-wrap full">
+              <select id="collage-bg">
+                <option value="white" selected>白色</option>
+                <option value="black">黑色</option>
+                <option value="transparent">透明（PNG）</option>
+              </select>
+              <svg class="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
+            </span>
+          </label>
+        </div>
+        <div class="two-col">
+          <div class="input-label">每格
+            <div class="seg" id="collage-fit" role="group" aria-label="每格填充方式">
+              <button type="button" data-fit="contain" class="is-active">完整显示</button>
+              <button type="button" data-fit="cover">裁切填满</button>
+            </div>
+          </div>
+          <div class="input-label">输出格式
+            <div class="seg" id="collage-format" role="group" aria-label="拼图输出格式">
+              <button type="button" data-format="jpeg" class="is-active">JPEG</button>
+              <button type="button" data-format="webp">WebP</button>
+              <button type="button" data-format="png">PNG</button>
+            </div>
+          </div>
+        </div>
+        <p class="field-help" id="collage-help">并列 = 每 2 张拼一张左右并排；序列 = 按每张张数和列数拼成网格。尺寸 / 质量沿用上面的设置，水印照常叠加。</p>
       </div>
 
       <div class="field convert-options" id="convert-options">
@@ -968,7 +1039,7 @@
       </section>
     </div>
     <footer class="modal-foot">
-      <span class="foot-hint">FURIX SELECTS · v3.17 · 本地优先的选片工作流</span>
+      <span class="foot-hint">FURIX SELECTS · v3.18 · 本地优先的选片工作流</span>
       <div class="foot-actions"><button class="btn btn-primary" id="help-ok" type="button">开始选片</button></div>
     </footer>
   </div>
@@ -1420,12 +1491,37 @@
   </div>
 </div>
 
+<div class="task-dock" id="task-dock" hidden>
+  <div class="task-dock-head">
+    <button class="task-dock-summary" id="task-dock-summary" type="button" aria-expanded="false">
+      <span class="task-dock-dot" id="task-dock-dot"></span>
+      <span class="task-dock-text">
+        <strong id="task-dock-title">后台导出</strong>
+        <span id="task-dock-sub">—</span>
+      </span>
+    </button>
+    <button class="text-btn task-dock-stop" id="task-dock-stop" type="button" hidden>停止</button>
+    <button class="icon-btn task-dock-toggle" id="task-dock-toggle" type="button" aria-label="展开任务列表" aria-expanded="false">▴</button>
+  </div>
+  <div class="task-dock-bar"><span id="task-dock-bar"></span></div>
+  <div class="task-dock-body" id="task-dock-body" hidden>
+    <div class="task-list" id="task-list"></div>
+    <div class="task-dock-foot">
+      <span class="foot-hint" id="task-dock-note">任务按加入顺序依次执行</span>
+      <span class="task-dock-foot-actions">
+        <button class="text-btn" id="task-cancel-all" type="button">停止全部</button>
+        <button class="text-btn" id="task-clear-done" type="button">清除已完成</button>
+      </span>
+    </div>
+  </div>
+</div>
+
 <div class="toast-stack" id="toasts" aria-live="polite"></div>
 
 <input type="file" id="file-input" webkitdirectory multiple hidden>
 <input type="file" id="json-input" accept="application/json,.json" hidden>
 
-<script src="js/core.js?v=v317"></script>
-<script src="js/app.js?v=v317"></script>
+<script src="js/core.js?v=v318"></script>
+<script src="js/app.js?v=v318"></script>
 </body>
 </html>

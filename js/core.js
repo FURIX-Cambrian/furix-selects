@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    FURIX SELECTS — core utilities
    Local catalog, filtering, XMP and ZIP helpers.
    ============================================================ */
@@ -1074,6 +1074,26 @@
     }
   }
 
+  // 页面里用普通 canvas；Worker 里没有 document，改用 OffscreenCanvas
+  function makeCanvas(width, height) {
+    if (typeof document === "undefined" && typeof OffscreenCanvas !== "undefined") {
+      return new OffscreenCanvas(width, height);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  }
+
+  function canvasToBlob(canvas, type, quality) {
+    if (typeof canvas.convertToBlob === "function") {
+      return canvas.convertToBlob({ type: type, quality: quality });
+    }
+    return new Promise((resolve) => {
+      canvas.toBlob(resolve, type, quality);
+    });
+  }
+
   async function convertImage(file, format, maxEdge, quality, options) {
     const opts = options || {};
     const bitmap = await bitmapFromFile(file);
@@ -1088,9 +1108,7 @@
       }
       const rotation = normalizeRotation(opts.rotation);
       const swap = rotation === 90 || rotation === 270;
-      const canvas = document.createElement("canvas");
-      canvas.width = swap ? height : width;
-      canvas.height = swap ? width : height;
+      const canvas = makeCanvas(swap ? height : width, swap ? width : height);
       const ctx = canvas.getContext("2d", { alpha: format === "webp" });
       if (format !== "webp" && format !== "png") {
         ctx.fillStyle = "#ffffff";
@@ -1101,9 +1119,7 @@
       drawOriented(ctx, bitmap, width, height, rotation, !!opts.mirror);
       const type =
         format === "webp" ? "image/webp" : format === "png" ? "image/png" : "image/jpeg";
-      const blob = await new Promise((resolve) => {
-        canvas.toBlob(resolve, type, clamp(Number(quality) || 92, 40, 100) / 100);
-      });
+      const blob = await canvasToBlob(canvas, type, clamp(Number(quality) || 92, 40, 100) / 100);
       if (!blob) throw new Error("图像转换失败");
       return { blob, width: canvas.width, height: canvas.height, type };
     } finally {
@@ -1152,18 +1168,14 @@
       const height = Math.max(1, Math.round(bitmap.height * scale));
       const rotation = normalizeRotation(opts.rotation);
       const swap = rotation === 90 || rotation === 270;
-      const canvas = document.createElement("canvas");
-      canvas.width = swap ? height : width;
-      canvas.height = swap ? width : height;
+      const canvas = makeCanvas(swap ? height : width, swap ? width : height);
       const ctx = canvas.getContext("2d");
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
       ctx.fillStyle = "#0d0e10";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       drawOriented(ctx, bitmap, width, height, rotation, !!opts.mirror);
-      const blob = await new Promise((resolve) => {
-        canvas.toBlob(resolve, "image/jpeg", 0.84);
-      });
+      const blob = await canvasToBlob(canvas, "image/jpeg", 0.84);
       if (!blob) throw new Error("缩略图生成失败");
       return {
         blob,
@@ -1490,16 +1502,14 @@
     }
     const rotation = normalizeRotation(opts.rotation);
     const swap = rotation === 90 || rotation === 270;
-    const canvas = document.createElement("canvas");
-    canvas.width = swap ? height : width;
-    canvas.height = swap ? width : height;
+    const canvas = makeCanvas(swap ? height : width, swap ? width : height);
     const ctx = canvas.getContext("2d");
     drawOriented(ctx, bitmap, width, height, rotation, !!opts.mirror);
     drawWatermark(ctx, canvas.width, canvas.height, opts);
     const quality = clamp(Number(opts.quality) || 92, 40, 100) / 100;
     const mime = format === "png" ? "image/png" : format === "webp" ? "image/webp" : "image/jpeg";
     const q = format === "png" ? undefined : quality;
-    let blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, q));
+    let blob = await canvasToBlob(canvas, mime, q);
     if (!blob) throw new Error("水印导出失败");
     // PNG 默认把 EXIF 搬过去（客户自己修时需要看到机身/镜头/参数）
     if (format === "png" && opts.keepExif !== false) {
@@ -1523,8 +1533,142 @@
     };
   }
 
+  /* ---------------- 拼图导出（并列 / 序列） ---------------- */
+
+  async function collageBlob(inputs, options) {
+    const opts = options || {};
+    const format = opts.format === "png" ? "png" : opts.format === "webp" ? "webp" : "jpeg";
+    const list = Array.isArray(inputs) ? inputs.filter(Boolean) : [];
+    if (!list.length) throw new Error("没有可拼图的照片");
+    const colsWanted = Math.max(1, Math.min(6, Math.round(Number(opts.columns) || 2)));
+    const gapPct = clamp(Number(opts.gapPct) || 0, 0, 20);
+    const background =
+      opts.background === "black" ? "#000000" : opts.background === "transparent" ? "transparent" : "#ffffff";
+    const fit = opts.fit === "cover" ? "cover" : "contain";
+
+    function fileOf(input) {
+      return input && (input.blob || input.file) ? input.blob || input.file : input;
+    }
+
+    // 用第一张的（摆正后）比例决定格子比例
+    const first = list[0];
+    const firstBitmap = await bitmapFromFile(fileOf(first));
+    const firstSwap = normalizeRotation(first && first.rotation) === 90 ||
+      normalizeRotation(first && first.rotation) === 270;
+    const orientedW = firstSwap ? firstBitmap.height : firstBitmap.width;
+    const orientedH = firstSwap ? firstBitmap.width : firstBitmap.height;
+    if (firstBitmap && firstBitmap.close) firstBitmap.close();
+    const cellAspect = orientedW / Math.max(1, orientedH);
+
+    const cols = Math.max(1, Math.min(colsWanted, list.length));
+    const rows = Math.ceil(list.length / cols);
+    const maxEdge = Math.max(0, Math.round(Number(opts.maxEdge) || 0));
+    let cellW;
+    let cellH;
+    let gapPx;
+
+    if (maxEdge > 0) {
+      const short0 = Math.min(maxEdge / rows, maxEdge / (cols * cellAspect));
+      const gap0 = (gapPct / 100) * short0;
+      const availW = Math.max(1, maxEdge - (cols + 1) * gap0);
+      const availH = Math.max(1, maxEdge - (rows + 1) * gap0);
+      cellH = Math.max(1, Math.min(availH / rows, availW / (cols * cellAspect)));
+      cellW = Math.max(1, cellH * cellAspect);
+      gapPx = Math.max(0, Math.round((gapPct / 100) * Math.min(cellW, cellH)));
+      cellW = Math.round(cellW);
+      cellH = Math.round(cellH);
+    } else {
+      // 原图尺寸：按第一张自然大小为一个格子；整体过长/过大时整体缩小
+      cellW = Math.max(1, Math.round(orientedW));
+      cellH = Math.max(1, Math.round(orientedH));
+      gapPx = Math.max(0, Math.round((gapPct / 100) * Math.min(cellW, cellH)));
+      let totalW = cols * cellW + (cols + 1) * gapPx;
+      let totalH = rows * cellH + (rows + 1) * gapPx;
+      const maxLong = 12000;
+      const maxArea = 90e6;
+      let scale = 1;
+      if (Math.max(totalW, totalH) > maxLong) {
+        scale = Math.min(scale, maxLong / Math.max(totalW, totalH));
+      }
+      if (totalW * totalH > maxArea) {
+        scale = Math.min(scale, Math.sqrt(maxArea / (totalW * totalH)));
+      }
+      if (scale < 1) {
+        cellW = Math.max(1, Math.round(cellW * scale));
+        cellH = Math.max(1, Math.round(cellH * scale));
+        gapPx = Math.max(0, Math.round(gapPx * scale));
+      }
+    }
+
+    const canvasW = Math.max(1, cols * cellW + (cols + 1) * gapPx);
+    const canvasH = Math.max(1, rows * cellH + (rows + 1) * gapPx);
+    if (canvasW * canvasH > 120e6) throw new Error("拼图太大，请选小一点的输出尺寸");
+
+    const canvas = makeCanvas(canvasW, canvasH);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    if (background !== "transparent" || format !== "png") {
+      ctx.fillStyle = background === "transparent" ? "#ffffff" : background;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+    }
+
+    for (let i = 0; i < list.length; i += 1) {
+      const input = list[i];
+      const rotation = normalizeRotation(input && input.rotation);
+      const mirror = !!(input && input.mirror);
+      const swap = rotation === 90 || rotation === 270;
+      const bitmap = await bitmapFromFile(fileOf(input));
+      try {
+        const ow = swap ? bitmap.height : bitmap.width;
+        const oh = swap ? bitmap.width : bitmap.height;
+        const scale =
+          fit === "cover"
+            ? Math.max(cellW / ow, cellH / oh)
+            : Math.min(cellW / ow, cellH / oh);
+        const dw = ow * scale;
+        const dh = oh * scale;
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        const x = gapPx + col * (cellW + gapPx);
+        const y = gapPx + row * (cellH + gapPx);
+        const cx = x + cellW / 2;
+        const cy = y + cellH / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, cellW, cellH);
+        ctx.clip();
+        ctx.translate(cx, cy);
+        ctx.rotate((rotation * Math.PI) / 180);
+        if (mirror) ctx.scale(-1, 1);
+        ctx.drawImage(bitmap, (-bitmap.width * scale) / 2, (-bitmap.height * scale) / 2, bitmap.width * scale, bitmap.height * scale);
+        ctx.restore();
+      } finally {
+        if (bitmap && bitmap.close) bitmap.close();
+      }
+    }
+
+    if (opts.watermark) drawWatermark(ctx, canvasW, canvasH, opts.watermark);
+
+    const quality = clamp(Number(opts.quality) || 92, 40, 100) / 100;
+    const mime = format === "png" ? "image/png" : format === "webp" ? "image/webp" : "image/jpeg";
+    const blob = await canvasToBlob(canvas, mime, format === "png" ? undefined : quality);
+    if (!blob) throw new Error("拼图导出失败");
+    return {
+      blob: blob,
+      width: canvasW,
+      height: canvasH,
+      type: mime,
+      ext: format === "jpeg" ? ".jpg" : "." + format,
+      columns: cols,
+      rows: rows,
+      gap: gapPx
+    };
+  }
+
   F.drawWatermark = drawWatermark;
   F.watermarkBlob = watermarkBlob;
+  F.collageBlob = collageBlob;
   F.readZipCentral = readZipCentral;
   F.zipEntryBlob = zipEntryBlob;
   F.buildXmp = buildXmp;
@@ -1535,4 +1679,4 @@
   F.convertImage = convertImage;
   F.makeThumbnail = makeThumbnail;
   F.makeFile = makeFile;
-})(window);
+})(typeof window !== "undefined" ? window : self);

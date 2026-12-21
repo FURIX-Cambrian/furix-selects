@@ -37,6 +37,46 @@
     return new Promise(function (r) { setTimeout(r, ms); });
   }
 
+  async function blobDims(blob) {
+    var b = new Uint8Array(await blob.arrayBuffer());
+    if (b[0] === 0x89 && b[1] === 0x50) {
+      var dv = new DataView(b.buffer);
+      return { w: dv.getUint32(16), h: dv.getUint32(20), type: "png" };
+    }
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      var i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) { i += 1; continue; }
+        var m = b[i + 1];
+        if (m === 0xd9 || m === 0xda) break;
+        var len = (b[i + 2] << 8) | b[i + 3];
+        if (m === 0xc0 || m === 0xc1 || m === 0xc2) {
+          return { w: (b[i + 7] << 8) | b[i + 8], h: (b[i + 5] << 8) | b[i + 6], type: "jpg" };
+        }
+        i += 2 + len;
+      }
+    }
+    return null;
+  }
+
+  function waitFor(check, tries, ms) {
+    return new Promise(function (resolve) {
+      var n = 0;
+      function tick() {
+        var ok = false;
+        try { ok = !!check(); } catch (err) { ok = false; }
+        if (ok || n >= tries) { resolve(ok); return; }
+        n += 1;
+        // 虚拟时间下 setTimeout 几乎不等真实时间；忙等一小会儿，让 Worker 线程有机会跑完
+        var sink = 0;
+        for (var spin = 0; spin < 800000; spin += 1) sink += spin;
+        if (sink === -1) console.log(sink);
+        setTimeout(tick, ms);
+      }
+      tick();
+    });
+  }
+
   function loadFrame(src) {
     return new Promise(function (resolve) {
       frame.onload = function () { resolve(); };
@@ -413,6 +453,277 @@
       }
       chk("选预设能恢复 logo 原图", back && w2.__FURIX__.watermark.logoName === "logo.png", w2.__FURIX__.watermark.logoName);
       chk("无报错", w.__errs.length === 0 && w2.__errs.length === 0, w.__errs.concat(w2.__errs));
+    },
+
+    // 后台导出队列：非阻塞、任务编号、Worker 转换、拼图、停止
+    async exportJobs() {
+      var w = frame.contentWindow, d = frame.contentDocument;
+      installErrorHook(w);
+      await wait(700);
+      async function makeJpeg(wd, ht, color) {
+        var c = document.createElement("canvas");
+        c.width = wd; c.height = ht;
+        var ctx = c.getContext("2d");
+        ctx.fillStyle = color; ctx.fillRect(0, 0, wd, ht);
+        ctx.fillStyle = "#fff"; ctx.fillRect(wd * 0.2, ht * 0.2, wd * 0.3, ht * 0.3);
+        var blob = await new Promise(function (r) { c.toBlob(r, "image/jpeg", 0.9); });
+        return new w.File([new Uint8Array(await blob.arrayBuffer())], "IMG_" + wd + "x" + ht + ".jpg", { type: "image/jpeg", lastModified: 1000 });
+      }
+      var specs = [[400, 300, "#345"], [300, 400, "#a65"], [200, 200, "#285"], [100, 50, "#933"]];
+      var files = [], dims = [];
+      for (var i = 0; i < specs.length; i += 1) {
+        files.push(await makeJpeg(specs[i][0], specs[i][1], specs[i][2]));
+        dims.push({ w: specs[i][0], h: specs[i][1] });
+      }
+      function mockDir(name) {
+        var filesMap = new Map(), dirsMap = new Map();
+        function dirObj(nm) {
+          return {
+            kind: "directory", name: nm, files: filesMap,
+            async getDirectoryHandle(sub, opts) {
+              if (!dirsMap.has(sub)) {
+                if (opts && opts.create) dirsMap.set(sub, dirObj(sub));
+                else { var e1 = new Error("NotFound"); e1.name = "NotFoundError"; throw e1; }
+              }
+              return dirsMap.get(sub);
+            },
+            async getFileHandle(nm2, opts) {
+              if (!filesMap.has(nm2)) {
+                if (!(opts && opts.create)) { var e2 = new Error("NotFound"); e2.name = "NotFoundError"; throw e2; }
+                filesMap.set(nm2, new Blob([]));
+              }
+              return {
+                kind: "file", name: nm2,
+                async createWritable() {
+                  var chunks = [];
+                  return {
+                    async write(data) { chunks.push(data); },
+                    async close() { filesMap.set(nm2, new Blob(chunks)); }
+                  };
+                }
+              };
+            },
+            values: async function* () {
+              for (var k of filesMap.keys()) yield { kind: "file", name: k };
+              for (var k2 of dirsMap.keys()) yield { kind: "directory", name: k2 };
+            }
+          };
+        }
+        return dirObj(name);
+      }
+      var s = w.__FURIX__.state;
+      s.photos = files.map(function (f, idx) {
+        return {
+          id: "t" + idx, name: f.name, relPath: f.name, file: f,
+          jpgFile: f, imageFile: f, rawFile: null, files: [f],
+          hasJpg: true, hasRaw: false, typeLabel: "JPG", size: f.size,
+          mtime: 1000 + idx, ext: "jpg", isRaw: false, previewable: true,
+          width: dims[idx].w, height: dims[idx].h, thumbUrl: null, thumbPromise: null
+        };
+      });
+      s.byId = new Map(s.photos.map(function (p) { return [p.id, p]; }));
+      s.visible = s.photos.slice();
+      s.selection = new Set(s.photos.map(function (p) { return p.id; }));
+      s.meta = new Map();
+      s.folderName = "测试";
+      s.sort = "name-asc";
+      s.project = null;
+      var dest1 = mockDir("目标1");
+      w.showDirectoryPicker = function () { return Promise.resolve(dest1); };
+      w.__FURIX__.openExport("all");
+      await wait(500);
+      d.querySelector('#export-mode button[data-mode="jpeg"]').click();
+      if (d.getElementById("export-xmp").checked) d.getElementById("export-xmp").click();
+      d.querySelector('#export-collision button[data-collision="suffix"]').click();
+      await wait(100);
+      d.getElementById("export-go").click();
+      var queued1 = await waitFor(function () { return w.__FURIX__.exportJobs.jobs.length === 1; }, 50, 100);
+      chk("导出立即入队", queued1, w.__FURIX__.exportJobs.jobs.length);
+      chk("入队后弹窗自动关闭", d.getElementById("export-modal").hidden);
+      var job1 = w.__FURIX__.exportJobs.jobs[0];
+      chk("任务编号从 #1 开始", !!job1 && job1.seq === 1, job1 && job1.seq);
+      chk("任务面板出现", !d.getElementById("task-dock").hidden);
+      w.__FURIX__.openExport("all");
+      await wait(300);
+      chk("导出中仍可打开导出窗口", !d.getElementById("export-modal").hidden);
+      d.querySelector('#export-mode button[data-mode="jpeg"]').click();
+      d.querySelector('#export-collision button[data-collision="suffix"]').click();
+      await wait(100);
+      d.getElementById("export-go").click();
+      var queued2 = await waitFor(function () { return w.__FURIX__.exportJobs.jobs.length === 2; }, 50, 100);
+      chk("第二批加入为任务 #2", queued2 && w.__FURIX__.exportJobs.jobs[1].seq === 2, w.__FURIX__.exportJobs.jobs.map(function (j) { return j.seq; }));
+      var done = await waitFor(function () {
+        return w.__FURIX__.exportJobs.jobs.length === 2 && w.__FURIX__.exportJobs.jobs.every(function (j) { return j.status === "done" || j.status === "failed" || j.status === "cancelled"; });
+      }, 200, 150);
+      chk("两个后台任务先后完成", done, w.__FURIX__.exportJobs.jobs.map(function (j) { return j.status; }));
+      chk("任务 1 写入 4 张", !!job1 && job1.written === 4 && job1.status === "done", job1 && [job1.status, job1.written, job1.failures]);
+      chk("任务 2 写入 4 张", !!w.__FURIX__.exportJobs.jobs[1] && w.__FURIX__.exportJobs.jobs[1].written === 4, w.__FURIX__.exportJobs.jobs[1] && [w.__FURIX__.exportJobs.jobs[1].written, w.__FURIX__.exportJobs.jobs[1].failures]);
+      chk("加速走了 Worker 池", !!job1 && job1.engine === "worker" && job1.fallback === 0, job1 && [job1.engine, job1.fallback]);
+      chk("目标文件夹有 8 个文件（两批带后缀）", dest1.files.size === 8, dest1.files.size);
+      d.getElementById("task-dock-toggle").click();
+      await wait(150);
+      chk("任务列表有 2 条记录", d.querySelectorAll("#task-list .task-row").length === 2, d.querySelectorAll("#task-list .task-row").length);
+      var slowJob = w.__FURIX__.enqueueExportJob({
+        kind: "test", title: "慢任务", total: 100, data: {},
+        run: function () {
+          return new Promise(function (resolve) {
+            var t = setInterval(function () {
+              if (slowJob.cancelRequested) { clearInterval(t); resolve(); }
+            }, 50);
+          });
+        }
+      });
+      await wait(200);
+      chk("慢任务进入导出中", slowJob.status === "running", slowJob.status);
+      var rowStop = d.querySelector('#task-list .task-row[data-job="' + slowJob.id + '"] button[data-job-cancel]');
+      chk("任务行有停止按钮", !!rowStop);
+      if (rowStop) rowStop.click(); else d.getElementById("task-dock-stop").click();
+      var stopped = await waitFor(function () { return slowJob.status === "cancelled"; }, 50, 100);
+      chk("随时停止生效", stopped && slowJob.status === "cancelled", slowJob.status);
+      var dest2 = mockDir("目标2");
+      w.showDirectoryPicker = function () { return Promise.resolve(dest2); };
+      w.__FURIX__.openExport("all");
+      await wait(400);
+      d.querySelector('#export-mode button[data-mode="collage"]').click();
+      await wait(120);
+      chk("拼图选项出现", !d.getElementById("collage-options").hidden);
+      d.querySelector('#collage-format button[data-format="jpeg"]').click();
+      d.getElementById("collage-gap").value = "4";
+      d.getElementById("collage-gap").dispatchEvent(new w.Event("input", { bubbles: true }));
+      d.getElementById("export-size").value = "1200";
+      d.getElementById("export-size").dispatchEvent(new w.Event("change", { bubbles: true }));
+      d.querySelector('#export-collision button[data-collision="suffix"]').click();
+      await wait(150);
+      d.getElementById("export-go").click();
+      var gotJob4 = await waitFor(function () { return w.__FURIX__.exportJobs.jobs.length === 4; }, 50, 100);
+      var job4 = w.__FURIX__.exportJobs.jobs[3];
+      chk("拼图任务入队", gotJob4 && !!job4 && job4.kind === "collage", job4 && job4.kind);
+      var done4 = await waitFor(function () { return !!job4 && (job4.status === "done" || job4.status === "failed" || job4.status === "cancelled"); }, 200, 150);
+      chk("拼图任务完成", done4 && job4.status === "done" && job4.written === 2, job4 && [job4.status, job4.written, job4.failures]);
+      chk("拼图写出 拼图_01/02", dest2.files.has("拼图_01.jpg") && dest2.files.has("拼图_02.jpg"), Array.from(dest2.files.keys()));
+      var png = dest2.files.get("拼图_01.jpg");
+      var dims4 = png ? await blobDims(png) : null;
+      chk("并列拼图尺寸和边距正确", !!dims4 && dims4.w === 1200 && dims4.h === 315, dims4);
+      // 序列网格：2 列全部拼一张，长边 800，PNG
+      var dest3 = mockDir("目标3");
+      w.showDirectoryPicker = function () { return Promise.resolve(dest3); };
+      w.__FURIX__.openExport("all");
+      await wait(300);
+      d.querySelector('#export-mode button[data-mode="collage"]').click();
+      await wait(80);
+      d.querySelector('#collage-layout button[data-layout="sequence"]').click();
+      await wait(80);
+      d.getElementById("collage-columns").value = "2";
+      d.getElementById("collage-columns").dispatchEvent(new w.Event("change", { bubbles: true }));
+      d.getElementById("collage-per").value = "0";
+      d.getElementById("collage-per").dispatchEvent(new w.Event("change", { bubbles: true }));
+      d.getElementById("collage-gap").value = "0";
+      d.getElementById("collage-gap").dispatchEvent(new w.Event("input", { bubbles: true }));
+      d.querySelector('#collage-format button[data-format="png"]').click();
+      d.getElementById("export-size").value = "1200";
+      d.getElementById("export-size").dispatchEvent(new w.Event("change", { bubbles: true }));
+      d.querySelector('#export-collision button[data-collision="suffix"]').click();
+      await wait(100);
+      d.getElementById("export-go").click();
+      var gotJob5 = await waitFor(function () { return w.__FURIX__.exportJobs.jobs.length === 5; }, 50, 100);
+      var job5 = w.__FURIX__.exportJobs.jobs[4];
+      var done5 = await waitFor(function () { return !!job5 && (job5.status === "done" || job5.status === "failed" || job5.status === "cancelled"); }, 300, 100);
+      chk("序列拼图任务完成", gotJob5 && done5 && job5.status === "done" && job5.written === 1, job5 && [job5.status, job5.written, job5.failures]);
+      chk("序列拼图写出 拼图_01.png", dest3.files.has("拼图_01.png"), Array.from(dest3.files.keys()));
+      var png2 = dest3.files.get("拼图_01.png");
+      var dims5 = png2 ? await blobDims(png2) : null;
+      chk("序列网格尺寸正确", !!dims5 && dims5.w === 1200 && dims5.h === 600 && dims5.type === "png", dims5);
+      chk("无报错", w.__errs.length === 0, w.__errs);
+    },
+
+    // 按客户导出后台任务：JPG 水印 + RAW 原样复制，写进客户文件夹
+    async projectJob() {
+      var w = frame.contentWindow, d = frame.contentDocument;
+      installErrorHook(w);
+      await wait(700);
+      async function makeJpeg(wd, ht) {
+        var c = document.createElement("canvas");
+        c.width = wd; c.height = ht;
+        var ctx = c.getContext("2d");
+        ctx.fillStyle = "#468"; ctx.fillRect(0, 0, wd, ht);
+        var blob = await new Promise(function (r) { c.toBlob(r, "image/jpeg", 0.9); });
+        return new w.File([new Uint8Array(await blob.arrayBuffer())], "PANA9001.jpg", { type: "image/jpeg", lastModified: 1000 });
+      }
+      var jpg = await makeJpeg(320, 240);
+      var raw = new w.File([new Uint8Array([1, 2, 3, 4])], "PANA9001.CR3", { type: "application/octet-stream", lastModified: 1000 });
+      function mockRoot() {
+        var filesMap = new Map(), dirsMap = new Map();
+        function dirObj(nm) {
+          return {
+            kind: "directory", name: nm, files: filesMap, dirs: dirsMap,
+            async getDirectoryHandle(sub, opts) {
+              if (!dirsMap.has(sub)) {
+                if (opts && opts.create) dirsMap.set(sub, dirObj(sub));
+                else { var e1 = new Error("NotFound"); e1.name = "NotFoundError"; throw e1; }
+              }
+              return dirsMap.get(sub);
+            },
+            async getFileHandle(nm2, opts) {
+              if (!filesMap.has(nm2)) {
+                if (!(opts && opts.create)) { var e2 = new Error("NotFound"); e2.name = "NotFoundError"; throw e2; }
+                filesMap.set(nm2, new Blob([]));
+              }
+              return {
+                kind: "file", name: nm2,
+                async createWritable() {
+                  var chunks = [];
+                  return {
+                    async write(data) { chunks.push(data); },
+                    async close() { filesMap.set(nm2, new Blob(chunks)); }
+                  };
+                }
+              };
+            },
+            values: async function* () {
+              for (var k of filesMap.keys()) yield { kind: "file", name: k };
+            }
+          };
+        }
+        return dirObj("测试项目");
+      }
+      var root = mockRoot();
+      var photo = {
+        id: "pp1", name: "PANA9001.jpg", relPath: "A/PANA9001.jpg", file: jpg,
+        jpgFile: jpg, imageFile: jpg, rawFile: raw, files: [jpg, raw],
+        hasJpg: true, hasRaw: true, typeLabel: "JPG+CR3", size: jpg.size + raw.size,
+        mtime: 1000, ext: "jpg", isRaw: false, previewable: true, width: 320, height: 240
+      };
+      var s = w.__FURIX__.state;
+      s.project = { name: "测试项目", code: "T1", handle: root };
+      s.clients = [{ id: "c1", name: "客户A", folder: "客户A" }];
+      s.sessions = [{ id: "s1", name: "场次1", start: 0, end: 9999999999999, clientId: "c1" }];
+      s.photos = [photo];
+      s.byId = new Map([["pp1", photo]]);
+      s.visible = [photo];
+      s.selection = new Set();
+      s.folderName = "测试项目";
+      s.meta = new Map();
+      w.__FURIX__.openProjectExport("all");
+      await wait(500);
+      var textInput = d.getElementById("wm-text");
+      textInput.value = "@FURIX";
+      textInput.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await wait(100);
+      var rawBox = d.getElementById("pe-raw");
+      if (!rawBox.checked) rawBox.click();
+      await wait(100);
+      d.getElementById("pe-start").click();
+      var gotJob = await waitFor(function () { return w.__FURIX__.exportJobs.jobs.length === 1; }, 50, 100);
+      var job = w.__FURIX__.exportJobs.jobs[0];
+      chk("按客户导出立即入队", gotJob && !!job && job.kind === "project", job && job.kind);
+      chk("按客户导出后弹窗关闭", !!job && d.getElementById("project-export-modal").hidden);
+      var done = await waitFor(function () { return !!job && (job.status === "done" || job.status === "failed" || job.status === "cancelled"); }, 300, 100);
+      chk("按客户导出后台完成", done && job.status === "done" && job.written === 2, job && [job.status, job.written, job.failures]);
+      chk("按客户导出走 Worker 加水印", !!job && job.engine === "worker" && job.fallback === 0, job && [job.engine, job.fallback]);
+      var clientDir = root.dirs.get("客户A");
+      chk("客户文件夹里有 JPG 和 RAW", !!clientDir && clientDir.files.has("PANA9001.jpg") && clientDir.files.has("PANA9001.CR3"), clientDir && Array.from(clientDir.files.keys()));
+      chk("客户文件夹里没有多余文件", !!clientDir && clientDir.files.size === 2, clientDir && clientDir.files.size);
+      chk("无报错", w.__errs.length === 0, w.__errs);
     }
   };
 

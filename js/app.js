@@ -408,6 +408,19 @@ const RECENT_HUB_MAX = 5;
     exportScopeNote: $("#export-scope-note"),
     exportMode: $("#export-mode"),
     convertOptions: $("#convert-options"),
+    collageOptions: $("#collage-options"),
+    collageNote: $("#collage-note"),
+    collageLayout: $("#collage-layout"),
+    collageColumnsField: $("#collage-columns-field"),
+    collageColumns: $("#collage-columns"),
+    collagePerField: $("#collage-per-field"),
+    collagePer: $("#collage-per"),
+    collageGap: $("#collage-gap"),
+    collageGapVal: $("#collage-gap-val"),
+    collageBg: $("#collage-bg"),
+    collageFit: $("#collage-fit"),
+    collageFormat: $("#collage-format"),
+    collageHelp: $("#collage-help"),
     exportSize: $("#export-size"),
     exportQuality: $("#export-quality"),
     qualityVal: $("#quality-val"),
@@ -488,7 +501,19 @@ const RECENT_HUB_MAX = 5;
     loadingBar: $("#loading-bar"),
     loadingCancel: $("#loading-cancel"),
     dropOverlay: $("#drop-overlay"),
-    toasts: $("#toasts")
+    toasts: $("#toasts"),
+    taskDock: $("#task-dock"),
+    taskDockSummary: $("#task-dock-summary"),
+    taskDockTitle: $("#task-dock-title"),
+    taskDockSub: $("#task-dock-sub"),
+    taskDockStop: $("#task-dock-stop"),
+    taskDockToggle: $("#task-dock-toggle"),
+    taskDockBar: $("#task-dock-bar"),
+    taskDockBody: $("#task-dock-body"),
+    taskList: $("#task-list"),
+    taskCancelAll: $("#task-cancel-all"),
+    taskClearDone: $("#task-clear-done"),
+    taskDockNote: $("#task-dock-note")
   };
 
   const ex = {
@@ -498,6 +523,15 @@ const RECENT_HUB_MAX = 5;
     collision: "ask",
     size: 2560,
     quality: 92,
+    collage: {
+      layout: "pair",
+      columns: 2,
+      per: 0,
+      gap: 2,
+      background: "white",
+      fit: "contain",
+      format: "jpeg"
+    },
     busy: false,
     cancel: false,
     lastCount: 0
@@ -563,6 +597,20 @@ const RECENT_HUB_MAX = 5;
       if (Number(prefs.peQuality)) {
         pe.quality = F.clamp(Math.round(Number(prefs.peQuality)), 60, 100);
       }
+      if (prefs.collage && typeof prefs.collage === "object") {
+        const saved = prefs.collage;
+        if (saved.layout === "pair" || saved.layout === "sequence") ex.collage.layout = saved.layout;
+        if (Number(saved.columns)) ex.collage.columns = F.clamp(Math.round(Number(saved.columns)), 1, 6);
+        if (saved.per != null) ex.collage.per = Math.max(0, Math.round(Number(saved.per)) || 0);
+        if (saved.gap != null) ex.collage.gap = F.clamp(Number(saved.gap) || 0, 0, 12);
+        if (saved.background === "black" || saved.background === "transparent" || saved.background === "white") {
+          ex.collage.background = saved.background;
+        }
+        if (saved.fit === "cover" || saved.fit === "contain") ex.collage.fit = saved.fit;
+        if (saved.format === "jpeg" || saved.format === "webp" || saved.format === "png") {
+          ex.collage.format = saved.format;
+        }
+      }
     } catch (err) {
       /* ignore */
     }
@@ -580,7 +628,16 @@ const RECENT_HUB_MAX = 5;
           exportSize: ex.size,
           exportQuality: ex.quality,
           peSize: pe.size,
-          peQuality: pe.quality
+          peQuality: pe.quality,
+          collage: {
+            layout: ex.collage.layout,
+            columns: ex.collage.columns,
+            per: ex.collage.per,
+            gap: ex.collage.gap,
+            background: ex.collage.background,
+            fit: ex.collage.fit,
+            format: ex.collage.format
+          }
         })
       );
     } catch (err) {
@@ -595,6 +652,7 @@ const RECENT_HUB_MAX = 5;
     if (el.exportSize) el.exportSize.value = String(ex.size);
     if (el.exportQuality) el.exportQuality.value = String(ex.quality);
     if (el.qualityVal) el.qualityVal.textContent = String(ex.quality);
+    updateCollageUI();
   }
 
   function setThumbSize(size, persist) {
@@ -2155,155 +2213,56 @@ const RECENT_HUB_MAX = 5;
     const peFormat = pe.format === "png" ? "png" : pe.format === "webp" ? "webp" : "jpeg";
     const mark = peWatermarkOptions();
     const hasMark = wm.enabled && !!(String(mark.text || "").trim() || mark.logo);
+    if (pe.starting) return;
+    pe.starting = true;
     let dupPolicy = pe.collision || "ask";
-    if (dupPolicy === "ask") {
-      const conflicts = await scanPeConflicts(plan, root, selectionDir, hasMark, peFormat);
-      if (conflicts.length) {
-        const list = conflicts.slice(0, 6).join("\n");
-        const choice = await askConflictDialog({
-          title: "同名文件",
-          text:
-            "目标文件夹里已经有 " +
-            conflicts.length +
-            " 个同名文件。覆盖会直接替换它们，跳过会保留原文件。",
-          sample:
-            conflicts.length > 6 ? list + "\n…还有 " + (conflicts.length - 6) + " 个" : list,
-          hint: "跳过＝保留原有文件；覆盖＝用这次的替换；另存副本＝加 -2、-3",
-          actions: [
-            { key: "cancel", label: "取消导出", text: true },
-            { key: "skip", label: "跳过" },
-            { key: "suffix", label: "另存副本" },
-            { key: "overwrite", label: "覆盖", primary: true }
-          ]
-        });
-        if (choice === "cancel") return;
-        dupPolicy = ["skip", "suffix", "overwrite"].includes(choice) ? choice : "suffix";
-      } else {
-        dupPolicy = "suffix";
-      }
-    }
-    let skippedDup = 0;
-    let overwritten = 0;
-    const total = plan.fileCount;
-    const failures = [];
-    let written = 0;
-    let index = 0;
-    let madeFolders = 0;
-
-    pe.busy = true;
-    pe.cancel = false;
-    el.peStart.disabled = true;
-    el.peCancel.disabled = true;
-    el.peClose.disabled = true;
-    el.peProgress.hidden = false;
-    el.peSpinner.hidden = false;
-    el.peIcon.hidden = true;
-    el.peProgressTitle.textContent = "正在按客户导出…";
-    el.peProgressSub.textContent = "0 / " + total;
-    el.peBar.style.width = "0%";
-    el.peStop.hidden = false;
-    el.peStop.disabled = false;
-    el.peStop.textContent = "停止";
-    el.peDone.hidden = true;
-
     try {
-      for (const group of plan.groups) {
-        if (pe.cancel) break;
-        const folderName = group.client.folder || group.client.name;
-        let dir = null;
-        try {
-          dir = await root.getDirectoryHandle(folderName, { create: true });
-          if (selectionDir) dir = await dir.getDirectoryHandle(selectionDir, { create: true });
-          madeFolders += 1;
-        } catch (err) {
-          failures.push(folderName + "：无法创建文件夹（" + (err && err.message ? err.message : err) + "）");
-          continue;
-        }
-        const used = new Set();
-        for (const entry of group.files) {
-          if (pe.cancel) break;
-          index += 1;
-          try {
-            let outBlob = entry.file;
-            let desired = entry.file.name || entry.photo.name;
-            if (hasMark && entry.photo.jpgFile && entry.file === entry.photo.jpgFile) {
-              const orientation = orientationOf(entry.photo);
-              const marked = await F.watermarkBlob(
-                entry.file,
-                Object.assign({}, mark, {
-                  format: peFormat,
-                  rotation: orientation.rotation,
-                  mirror: orientation.mirror
-                })
-              );
-              outBlob = marked.blob;
-              desired =
-                F.baseName(desired) +
-                (marked.ext || (peFormat === "png" ? ".png" : peFormat === "webp" ? ".webp" : ".jpg"));
-            }
-            const finalName = await resolveExportName(dir, { name: desired }, used, "", dupPolicy);
-            if (!finalName) {
-              skippedDup += 1;
-            } else {
-              if (await fileExists(dir, finalName)) overwritten += 1;
-              await writeBlob(dir, finalName, outBlob);
-              written += 1;
-            }
-          } catch (err) {
-            failures.push(desiredName(entry) + "：" + (err && err.message ? err.message : err));
-            if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
-              throw err;
-            }
-          }
-          setPeProgress(
-            index / total * 0.98,
-            index + " / " + total + " · " + group.client.name + " · " + desiredName(entry)
-          );
-          if (index % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      if (dupPolicy === "ask") {
+        const conflicts = await scanPeConflicts(plan, root, selectionDir, hasMark, peFormat);
+        if (conflicts.length) {
+          const list = conflicts.slice(0, 6).join("\n");
+          const choice = await askConflictDialog({
+            title: "同名文件",
+            text:
+              "目标文件夹里已经有 " +
+              conflicts.length +
+              " 个同名文件。覆盖会直接替换它们，跳过会保留原文件。",
+            sample:
+              conflicts.length > 6 ? list + "\n…还有 " + (conflicts.length - 6) + " 个" : list,
+            hint: "跳过＝保留原有文件；覆盖＝用这次的替换；另存副本＝加 -2、-3",
+            actions: [
+              { key: "cancel", label: "取消导出", text: true },
+              { key: "skip", label: "跳过" },
+              { key: "suffix", label: "另存副本" },
+              { key: "overwrite", label: "覆盖", primary: true }
+            ]
+          });
+          if (choice === "cancel") return;
+          dupPolicy = ["skip", "suffix", "overwrite"].includes(choice) ? choice : "suffix";
+        } else {
+          dupPolicy = "suffix";
         }
       }
-    } catch (err) {
-      failures.push("写入被中断：" + (err && err.message ? err.message : err));
+      const data = buildProjectJobData(plan, root, selectionDir, peFormat, dupPolicy, hasMark);
+      const job = enqueueExportJob({
+        kind: "project",
+        title: "按客户导出",
+        detail: plan.groups.length + " 个客户 · " + plan.fileCount + " 个文件",
+        total: plan.fileCount,
+        data: data,
+        run: runProjectJob
+      });
+      closeProjectExport();
+      toast(
+        "已加入后台任务 #" + job.seq + "（按客户导出，共 " + plan.fileCount + " 个文件）",
+        "success",
+        3600
+      );
+    } finally {
+      pe.starting = false;
+      pe.busy = false;
+      updatePeUI();
     }
-
-    function desiredName(entry) {
-      return entry.file.name || entry.photo.name;
-    }
-
-    const cancelled = pe.cancel && written < total;
-    pe.busy = false;
-    el.peSpinner.hidden = true;
-    el.peIcon.hidden = false;
-    el.peIcon.textContent = written ? "✓" : "×";
-    el.peIcon.classList.toggle("is-error", !written);
-    el.peStop.hidden = true;
-    el.peDone.hidden = false;
-    el.peClose.disabled = false;
-    el.peCancel.disabled = false;
-    el.peBar.style.width = "100%";
-    if (cancelled) {
-      el.peProgressTitle.textContent = "已停止导出";
-      el.peProgressSub.textContent = "已写入 " + written + " / " + total + " 个文件" + (skippedDup ? "，跳过 " + skippedDup + " 个" : "") + "。";
-      toast("已停止导出，已写入 " + written + " 个文件。", "error", 3800);
-    } else if (!written) {
-      el.peProgressTitle.textContent = "导出失败";
-      el.peProgressSub.textContent = failures.slice(0, 2).join(" · ") || "没有文件写入。";
-      toast("没有文件成功写入：" + (failures[0] || "未知原因"), "error", 5200);
-    } else {
-      el.peProgressTitle.textContent = failures.length ? "导出完成（部分失败）" : "导出完成";
-      el.peProgressSub.textContent =
-        written +
-        " 个文件已写入 " +
-        madeFolders +
-        " 个客户文件夹" +
-        (skippedDup ? " · 跳过 " + skippedDup + " 个" : "") +
-        (overwritten ? " · 覆盖 " + overwritten + " 个" : "") +
-        (selectionDir ? "（" + selectionDir + "）" : "") +
-        (failures.length ? " · " + failures.length + " 个失败：" + failures.slice(0, 2).join(" · ") : "");
-      toast("已导出 " + written + " 个文件。", "success", 3800);
-    }
-    updatePeUI();
-    requestAnimationFrame(() => el.peDone.focus({ preventScroll: true }));
   }
 
   /* ---------- client returns (客户回传) ---------- */
@@ -9249,7 +9208,18 @@ const RECENT_HUB_MAX = 5;
 
   function wmOptions() {
     return {
-      format: ex.mode === "png" ? "png" : ex.mode === "webp" ? "webp" : "jpeg",
+      format:
+        ex.mode === "collage"
+          ? ex.collage.format === "png"
+            ? "png"
+            : ex.collage.format === "webp"
+              ? "webp"
+              : "jpeg"
+          : ex.mode === "png"
+            ? "png"
+            : ex.mode === "webp"
+              ? "webp"
+              : "jpeg",
       text: wm.textOn ? wm.text : "",
       color: wm.color,
       opacity: wm.opacity,
@@ -9610,6 +9580,38 @@ const RECENT_HUB_MAX = 5;
     ex.cancel = false;
   }
 
+  function updateCollageUI() {
+    const c = ex.collage;
+    const pair = c.layout !== "sequence";
+    $$("#collage-layout button").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.layout === c.layout);
+    });
+    $$("#collage-fit button").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.fit === c.fit);
+    });
+    $$("#collage-format button").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.format === c.format);
+    });
+    if (el.collageColumns) {
+      el.collageColumns.value = String(c.columns);
+      el.collageColumns.disabled = pair;
+    }
+    if (el.collageColumnsField) el.collageColumnsField.classList.toggle("is-disabled", pair);
+    if (el.collagePer) {
+      el.collagePer.value = String(c.per);
+      el.collagePer.disabled = pair;
+    }
+    if (el.collagePerField) el.collagePerField.classList.toggle("is-disabled", pair);
+    if (el.collageGap) el.collageGap.value = String(c.gap);
+    if (el.collageGapVal) el.collageGapVal.textContent = c.gap + "%";
+    if (el.collageBg) el.collageBg.value = c.background;
+    if (el.collageNote) {
+      el.collageNote.textContent = pair
+        ? "并列 · 每 2 张拼一张"
+        : "序列 · " + c.columns + " 列" + (Number(c.per) ? " · 每张 " + c.per + " 张" : " · 全部拼一张");
+    }
+  }
+
   function updateExportUI() {
     const counts = exportCounts();
     $$("#export-scope button").forEach((btn) => {
@@ -9623,19 +9625,25 @@ const RECENT_HUB_MAX = 5;
     $$("#export-mode button").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.mode === ex.mode);
     });
+    const isCollage = ex.mode === "collage";
     el.convertOptions.hidden = ex.mode === "copy";
+    if (el.collageOptions) el.collageOptions.hidden = !isCollage;
+    updateCollageUI();
     el.exportNaming.value = ex.naming;
     $$("#export-collision button").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.collision === (ex.collision || "ask"));
     });
-    const prefixDisabled = ex.naming !== "prefix-seq";
+    const prefixDisabled = ex.naming !== "prefix-seq" || isCollage;
     el.exportPrefix.disabled = prefixDisabled;
     el.prefixField.classList.toggle("is-disabled", prefixDisabled);
+    if (el.exportNaming) el.exportNaming.disabled = isCollage;
+    if (el.exportSubfolders) el.exportSubfolders.disabled = isCollage;
+    if (el.exportXmp) el.exportXmp.disabled = isCollage;
     el.exportSize.value = String(ex.size);
     if (el.exportQuality) {
       el.exportQuality.value = String(ex.quality);
       // PNG 是无损，质量滑块对它没意义
-      const pngMode = ex.mode === "png";
+      const pngMode = ex.mode === "png" || (isCollage && ex.collage.format === "png");
       el.exportQuality.disabled = pngMode;
       el.qualityVal.textContent = pngMode ? "—" : String(ex.quality);
     }
@@ -9647,11 +9655,19 @@ const RECENT_HUB_MAX = 5;
     const photos = exportPhotos(ex.scope);
     const count = photos.length;
     const total = photos.reduce((sum, p) => sum + (p.size || 0), 0);
-    el.exportScopeNote.textContent = count + " 张 · " + F.formatBytes(total);
-    el.exportGo.disabled = count === 0;
-    el.exportZip.disabled = count === 0;
+    const isCollage = ex.mode === "collage";
+    const collageGroups = isCollage && count ? buildCollageGroups(photos, ex.collage) : [];
+    el.exportScopeNote.textContent = isCollage
+      ? count + " 张照片 → " + collageGroups.length + " 张拼图 · " + F.formatBytes(total)
+      : count + " 张 · " + F.formatBytes(total);
     const hasPicker = "showDirectoryPicker" in window;
-    el.exportGo.textContent = hasPicker ? "选择文件夹并导出" : "打包 ZIP 下载";
+    el.exportGo.disabled = count === 0 || (isCollage && !hasPicker);
+    el.exportZip.disabled = count === 0;
+    el.exportGo.textContent = hasPicker
+      ? "选择文件夹并导出"
+      : isCollage
+        ? "拼图需要 Chrome / Edge 文件夹权限"
+        : "打包 ZIP 下载";
     const rawCount = photos.reduce((n, p) => n + (p.isRaw ? 1 : 0), 0);
     const wmCopy = wm.enabled
       ? photos.reduce((n, p) => n + (!p.previewable || p.isRaw ? 1 : 0), 0)
@@ -9678,21 +9694,36 @@ const RECENT_HUB_MAX = 5;
           : ex.collision === "suffix"
             ? " · 同名加后缀"
             : " · 同名会先问你";
-    el.exportFootHint.textContent =
-      (wm.enabled
-        ? wmLabel + " 导出 " + (ex.mode === "png" ? "PNG" : ex.mode === "webp" ? "WebP" : "JPEG") +
-          " · " + sizeLabel +
-          (ex.mode === "png" ? "" : " · 质量 " + ex.quality) +
-          (wmCopy ? " · " + wmCopy + " 张无法加水印（原图复制）" : "")
-        : (ex.mode === "copy"
-            ? "复制模式保留原始文件与画质"
-            : sizeLabel + (ex.mode === "png" ? "" : " · 质量 " + ex.quality)) +
-          (ex.mode !== "copy" && rawCount
-            ? " · " + rawCount + " 张 RAW 按原件复制"
-            : "")) +
-      collisionLabel +
-      rotateNote;
-    el.exportZip.classList.toggle("hidden", !hasPicker);
+    if (isCollage) {
+      const fmt = ex.collage.format === "png" ? "PNG" : ex.collage.format === "webp" ? "WebP" : "JPEG";
+      const layoutText =
+        ex.collage.layout === "pair"
+          ? "并列 · 每 2 张一张"
+          : "序列 · " + ex.collage.columns + " 列 · " +
+            (Number(ex.collage.per) ? "每张 " + ex.collage.per + " 张" : "全部拼一张");
+      el.exportFootHint.textContent =
+        "拼图导出 · " + layoutText + " · " + fmt + " · " + sizeLabel +
+        (ex.collage.format === "png" ? "" : " · 质量 " + ex.quality) +
+        " · 边距 " + ex.collage.gap + "%" +
+        (wm.enabled ? " · " + wmLabel : "") +
+        collisionLabel;
+    } else {
+      el.exportFootHint.textContent =
+        (wm.enabled
+          ? wmLabel + " 导出 " + (ex.mode === "png" ? "PNG" : ex.mode === "webp" ? "WebP" : "JPEG") +
+            " · " + sizeLabel +
+            (ex.mode === "png" ? "" : " · 质量 " + ex.quality) +
+            (wmCopy ? " · " + wmCopy + " 张无法加水印（原图复制）" : "")
+          : (ex.mode === "copy"
+              ? "复制模式保留原始文件与画质"
+              : sizeLabel + (ex.mode === "png" ? "" : " · 质量 " + ex.quality)) +
+            (ex.mode !== "copy" && rawCount
+              ? " · " + rawCount + " 张 RAW 按原件复制"
+              : "")) +
+        collisionLabel +
+        rotateNote;
+    }
+    el.exportZip.classList.toggle("hidden", !hasPicker || isCollage);
   }
 
   function updateExportCountsIfOpen() {
@@ -9702,8 +9733,25 @@ const RECENT_HUB_MAX = 5;
   function readExportConfig() {
     const mark = wmOptions();
     const hasMark = !!(String(mark.text || "").trim() || mark.logo);
+    const isCollage = ex.mode === "collage";
+    const format = isCollage
+      ? ex.collage.format === "png"
+        ? "png"
+        : ex.collage.format === "webp"
+          ? "webp"
+          : "jpeg"
+      : ex.mode === "png"
+        ? "png"
+        : ex.mode === "webp"
+          ? "webp"
+          : "jpeg";
     return {
-      mode: wm.enabled && hasMark ? (ex.mode === "png" ? "png" : ex.mode === "webp" ? "webp" : "jpeg") : ex.mode,
+      mode: isCollage
+        ? "collage"
+        : wm.enabled && hasMark
+          ? format
+          : ex.mode,
+      format: format,
       watermark: wm.enabled && hasMark ? mark : null,
       naming: ex.naming,
       prefix: F.sanitizeFileName(el.exportPrefix.value || "FURIX", "FURIX"),
@@ -9711,7 +9759,18 @@ const RECENT_HUB_MAX = 5;
       quality: Number(ex.quality) || 92,
       collision: ex.collision,
       subfolders: el.exportSubfolders.checked,
-      xmp: el.exportXmp.checked
+      xmp: el.exportXmp.checked,
+      collage: isCollage
+        ? {
+            layout: ex.collage.layout,
+            columns: ex.collage.columns,
+            per: ex.collage.per,
+            gap: ex.collage.gap,
+            background: ex.collage.background,
+            fit: ex.collage.fit,
+            format: ex.collage.format
+          }
+        : null
     };
   }
 
@@ -9822,6 +9881,22 @@ const RECENT_HUB_MAX = 5;
     }
     const conflicts = [];
     const seen = new Set();
+    if (config && config.mode === "collage") {
+      const groups = buildCollageGroups(photos, config.collage || ex.collage);
+      const ext =
+        config.collage && config.collage.format === "png"
+          ? ".png"
+          : config.collage && config.collage.format === "webp"
+            ? ".webp"
+            : ".jpg";
+      for (const group of groups) {
+        const name = "拼图_" + pad(group.index + 1, 2) + ext;
+        if (seen.has(name.toLowerCase())) continue;
+        seen.add(name.toLowerCase());
+        if (await fileExists(dest, name)) conflicts.push(name);
+      }
+      return conflicts;
+    }
     for (let i = 0; i < photos.length; i += 1) {
       const photo = photos[i];
       const sub = config.subfolders ? flagFolder(getMeta(photo).flag) : "";
@@ -9965,6 +10040,1110 @@ const RECENT_HUB_MAX = 5;
     }
     const name = exportFileName(photo, index, extension, config);
     return { blob: blob, name: name, copiedFallback: copiedFallback };
+  }
+
+  /* ============================================================
+     v3.18 后台导出任务队列 + Worker 池
+     ============================================================ */
+
+  const exportQueue = {
+    jobs: [],
+    nextSeq: 1,
+    running: null,
+    expanded: false,
+    renderTimer: 0
+  };
+
+  function exportWorkerSupported() {
+    return typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined";
+  }
+
+  function chooseWorkerCount(megapixels) {
+    const cores = Math.max(1, Number(navigator.hardwareConcurrency) || 4);
+    const base = Math.max(1, Math.min(4, cores - 1));
+    const mp = Number(megapixels) || 0;
+    if (mp >= 36) return 1;
+    if (mp >= 18) return Math.min(base, 2);
+    if (mp >= 8) return Math.min(base, 3);
+    return base;
+  }
+
+  function estimateMaxMegapixels(items) {
+    let max = 0;
+    for (const item of items || []) {
+      const w = Number(item && item.width) || 0;
+      const h = Number(item && item.height) || 0;
+      if (w && h) max = Math.max(max, w * h);
+    }
+    if (!max) max = 24 * 1e6;
+    return max / 1e6;
+  }
+
+  function exportWorkerUrl() {
+    let ver = "";
+    try {
+      const tag = document.querySelector('script[src*="js/app.js"]');
+      const src = tag ? tag.getAttribute("src") || "" : "";
+      const match = /\?v=([^&]+)/.exec(src);
+      if (match) ver = match[1];
+    } catch (err) {
+      /* ignore */
+    }
+    return "js/export-worker.js" + (ver ? "?v=" + encodeURIComponent(ver) : "");
+  }
+
+  function createExportWorkerPool(size) {
+    if (!exportWorkerSupported()) return null;
+    const count = Math.max(1, Math.min(4, Math.round(Number(size) || 1)));
+    const workers = [];
+    const idle = [];
+    const pending = new Map();
+    const waiting = [];
+    let seq = 0;
+    let destroyed = false;
+
+    function spawn() {
+      let worker;
+      try {
+        worker = new Worker(exportWorkerUrl());
+      } catch (err) {
+        return null;
+      }
+      const state = { worker: worker, currentId: 0 };
+      worker.onmessage = (event) => {
+        const data = event.data || {};
+        const entry = pending.get(data.id);
+        if (!entry) return;
+        pending.delete(data.id);
+        state.currentId = 0;
+        idle.push(state);
+        if (data.ok) entry.resolve(data.result || {});
+        else entry.reject(new Error(data.error || "导出失败"));
+        dispatch();
+      };
+      worker.onerror = (event) => {
+        if (state.currentId) {
+          const entry = pending.get(state.currentId);
+          if (entry) {
+            pending.delete(state.currentId);
+            entry.reject(new Error((event && event.message) || "导出 Worker 出错"));
+          }
+        }
+        state.currentId = 0;
+        try {
+          worker.terminate();
+        } catch (err) {
+          /* ignore */
+        }
+        const idx = workers.indexOf(state);
+        if (idx >= 0) workers.splice(idx, 1);
+        if (!destroyed) {
+          const fresh = spawn();
+          if (fresh) dispatch();
+        }
+      };
+      workers.push(state);
+      idle.push(state);
+      return state;
+    }
+
+    function dispatch() {
+      if (destroyed) return;
+      while (waiting.length && idle.length) {
+        const state = idle.shift();
+        const job = waiting.shift();
+        const id = ++seq;
+        state.currentId = id;
+        pending.set(id, job);
+        try {
+          state.worker.postMessage({ id: id, task: job.task });
+        } catch (err) {
+          pending.delete(id);
+          state.currentId = 0;
+          idle.push(state);
+          job.reject(err);
+        }
+      }
+    }
+
+    for (let i = 0; i < count; i += 1) {
+      if (!spawn()) break;
+    }
+    if (!workers.length) return null;
+
+    return {
+      size: workers.length,
+      run(task) {
+        return new Promise((resolve, reject) => {
+          if (destroyed) {
+            reject(new Error("任务已停止"));
+            return;
+          }
+          waiting.push({ task: task, resolve: resolve, reject: reject });
+          dispatch();
+        });
+      },
+      terminate() {
+        destroyed = true;
+        const err = new Error("任务已停止");
+        while (waiting.length) {
+          const job = waiting.shift();
+          job.reject(err);
+        }
+        pending.forEach((entry) => entry.reject(err));
+        pending.clear();
+        workers.forEach((state) => {
+          try {
+            state.worker.terminate();
+          } catch (e) {
+            /* ignore */
+          }
+        });
+        workers.length = 0;
+        idle.length = 0;
+      }
+    };
+  }
+
+  async function watermarkOptionsForMain(options) {
+    const out = Object.assign({}, options || {});
+    const logoData = out.logoData || "";
+    delete out.logoData;
+    if (logoData) {
+      const blob = wmDataUrlToBlob(logoData);
+      let bitmap = null;
+      if (blob) {
+        try {
+          bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+        } catch (err) {
+          try {
+            bitmap = await createImageBitmap(blob);
+          } catch (err2) {
+            bitmap = null;
+          }
+        }
+      }
+      out.logo = bitmap;
+    } else if (!out.logo) {
+      out.logo = null;
+    }
+    return out;
+  }
+
+  async function runExportTaskOnMain(task) {
+    if (!task) throw new Error("空任务");
+    if (task.type === "convert") {
+      return await F.convertImage(task.file, task.format, task.maxEdge, task.quality, {
+        rotation: task.rotation,
+        mirror: task.mirror
+      });
+    }
+    if (task.type === "watermark") {
+      const options = await watermarkOptionsForMain(task.options);
+      return await F.watermarkBlob(task.file, options);
+    }
+    if (task.type === "collage") {
+      const options = Object.assign({}, task.options || {});
+      if (options.watermark) {
+        options.watermark = await watermarkOptionsForMain(options.watermark);
+      }
+      return await F.collageBlob(task.items || [], options);
+    }
+    throw new Error("未知导出任务类型");
+  }
+
+  function runExportTask(task, pool) {
+    if (pool) return pool.run(task);
+    return runExportTaskOnMain(task);
+  }
+
+  function snapshotWatermarkTask(format) {
+    const mark = wmOptions();
+    const hasMark = wm.enabled && !!(String(mark.text || "").trim() || mark.logo);
+    if (!hasMark) return null;
+    const logoData =
+      wm.logoOn && wm.logo ? wm.logoData || wmBitmapToDataUrl(wm.logo) || "" : "";
+    return Object.assign({}, mark, {
+      format: format === "png" ? "png" : format === "webp" ? "webp" : "jpeg",
+      logo: null,
+      logoData: logoData
+    });
+  }
+
+  function scatterWatermarkTaskOptions(format) {
+    const mark = wmOptions();
+    const hasMark = wm.enabled && !!(String(mark.text || "").trim() || mark.logo);
+    if (!hasMark) return null;
+    const logoData =
+      wm.logoOn && wm.logo ? wm.logoData || wmBitmapToDataUrl(wm.logo) || "" : "";
+    return Object.assign({}, mark, {
+      format: format === "png" ? "png" : format === "webp" ? "webp" : "jpeg",
+      maxEdge: Number(ex.size) || 0,
+      quality: Number(ex.quality) || 92,
+      logo: null,
+      logoData: logoData
+    });
+  }
+
+  function buildCollageGroups(photos, collage) {
+    const config = collage || ex.collage || {};
+    const layout = config.layout === "sequence" ? "sequence" : "pair";
+    const per = layout === "pair" ? 2 : Number(config.per) || 0;
+    const groupSize = per > 0 ? per : Math.max(1, photos.length);
+    const groups = [];
+    for (let start = 0; start < photos.length; start += groupSize) {
+      const slice = photos.slice(start, start + groupSize);
+      if (!slice.length) continue;
+      groups.push({
+        index: groups.length,
+        layout: layout,
+        columns: layout === "pair" ? 2 : Math.max(1, Math.min(6, Math.round(Number(config.columns) || 2))),
+        photos: slice
+      });
+    }
+    return groups;
+  }
+
+  function buildScatterJobData(photos, dest, policy) {
+    const isCollage = ex.mode === "collage";
+    const format = isCollage
+      ? ex.collage.format === "png"
+        ? "png"
+        : ex.collage.format === "webp"
+          ? "webp"
+          : "jpeg"
+      : ex.mode === "png"
+        ? "png"
+        : ex.mode === "webp"
+          ? "webp"
+          : "jpeg";
+    let watermark = isCollage ? null : scatterWatermarkTaskOptions(format);
+    const mode = isCollage ? "collage" : ex.mode === "copy" && watermark ? "jpeg" : ex.mode;
+    if (mode === "copy") watermark = null;
+    const config = {
+      mode: mode,
+      format: format,
+      naming: ex.naming,
+      prefix: F.sanitizeFileName(el.exportPrefix.value || "FURIX", "FURIX"),
+      maxEdge: Number(ex.size) || 0,
+      quality: Number(ex.quality) || 92,
+      collision: policy || ex.collision || "suffix",
+      subfolders: !!el.exportSubfolders.checked,
+      xmp: !!el.exportXmp.checked,
+      watermark: watermark,
+      collage: isCollage
+        ? {
+            layout: ex.collage.layout,
+            columns: ex.collage.columns,
+            per: ex.collage.per,
+            gap: ex.collage.gap,
+            background: ex.collage.background,
+            fit: ex.collage.fit,
+            format: ex.collage.format
+          }
+        : null
+    };
+    const items = photos.map((photo, index) => {
+      const meta = getMeta(photo);
+      const orientation = orientationOf(photo);
+      return {
+        index: index,
+        name: photo.name,
+        file: photo.file,
+        ext: photo.ext || "",
+        isRaw: !!photo.isRaw,
+        previewable: !!photo.previewable,
+        rotation: orientation.rotation,
+        mirror: orientation.mirror,
+        sub: config.subfolders ? flagFolder(meta.flag) : "",
+        xmp: config.xmp ? F.buildXmp(photo, meta) : "",
+        width: Number(photo.width) || 0,
+        height: Number(photo.height) || 0
+      };
+    });
+    return { dest: dest, items: items, config: config };
+  }
+
+  function buildCollageJobData(photos, dest, policy) {
+    const config = {
+      layout: ex.collage.layout,
+      columns: ex.collage.columns,
+      per: ex.collage.per,
+      gapPct: Number(ex.collage.gap) || 0,
+      background: ex.collage.background,
+      fit: ex.collage.fit,
+      format: ex.collage.format === "png" ? "png" : ex.collage.format === "webp" ? "webp" : "jpeg",
+      maxEdge: Number(ex.size) || 0,
+      quality: Number(ex.quality) || 92,
+      collision: policy || ex.collision || "suffix",
+      watermark: null
+    };
+    config.watermark = scatterWatermarkTaskOptions(config.format);
+    const groups = buildCollageGroups(photos, ex.collage).map((group) => ({
+      index: group.index,
+      columns: group.columns,
+      items: group.photos.map((photo) => {
+        const orientation = orientationOf(photo);
+        return {
+          name: photo.name,
+          file: photo.file,
+          rotation: orientation.rotation,
+          mirror: orientation.mirror,
+          width: Number(photo.width) || 0,
+          height: Number(photo.height) || 0
+        };
+      })
+    }));
+    return { dest: dest, groups: groups, config: config };
+  }
+
+  function scatterTaskFor(item, config) {
+    if (config.mode === "copy" || !item.previewable || item.isRaw) {
+      return {
+        kind: "copy",
+        blob: item.file,
+        ext: item.ext ? "." + item.ext : "",
+        copiedFallback: config.mode !== "copy"
+      };
+    }
+    const format = config.mode === "png" ? "png" : config.mode === "webp" ? "webp" : "jpeg";
+    if (config.watermark) {
+      return {
+        kind: "render",
+        workerTask: {
+          type: "watermark",
+          file: item.file,
+          options: Object.assign({}, config.watermark, {
+            format: format,
+            maxEdge: config.maxEdge,
+            quality: config.quality,
+            rotation: item.rotation,
+            mirror: item.mirror
+          })
+        },
+        fallbackBlob: item.file,
+        fallbackExt: item.ext ? "." + item.ext : ""
+      };
+    }
+    return {
+      kind: "render",
+      workerTask: {
+        type: "convert",
+        file: item.file,
+        format: format,
+        maxEdge: config.maxEdge,
+        quality: config.quality,
+        rotation: item.rotation,
+        mirror: item.mirror
+      },
+      fallbackBlob: item.file,
+      fallbackExt: item.ext ? "." + item.ext : ""
+    };
+  }
+
+  function projectWatermarkTaskOptions(peFormat) {
+    const mark = peWatermarkOptions();
+    const hasMark = wm.enabled && !!(String(mark.text || "").trim() || mark.logo);
+    if (!hasMark) return null;
+    const logoData =
+      wm.logoOn && wm.logo ? wm.logoData || wmBitmapToDataUrl(wm.logo) || "" : "";
+    return Object.assign({}, mark, {
+      format: peFormat === "png" ? "png" : peFormat === "webp" ? "webp" : "jpeg",
+      maxEdge: Number(pe.size) || 0,
+      quality: Number(pe.quality) || 92,
+      logo: null,
+      logoData: logoData
+    });
+  }
+
+  function buildProjectJobData(plan, root, selectionDir, peFormat, dupPolicy, hasMark) {
+    const watermark = hasMark ? projectWatermarkTaskOptions(peFormat) : null;
+    const groups = plan.groups.map((group) => ({
+      folderName: group.client.folder || group.client.name,
+      clientName: group.client.name,
+      files: group.files.map((entry) => {
+        const orientation = orientationOf(entry.photo);
+        const isJpg = !!(entry.photo.jpgFile && entry.file === entry.photo.jpgFile);
+        return {
+          name: entry.file.name || entry.photo.name,
+          file: entry.file,
+          watermarked: !!(hasMark && isJpg && watermark),
+          orientation: { rotation: orientation.rotation, mirror: orientation.mirror },
+          width: Number(entry.photo.width) || 0,
+          height: Number(entry.photo.height) || 0
+        };
+      })
+    }));
+    return {
+      root: root,
+      selectionDir: selectionDir,
+      dupPolicy: dupPolicy || "suffix",
+      format: peFormat,
+      watermark: watermark,
+      groups: groups
+    };
+  }
+
+  function projectTaskFor(item, config) {
+    if (item.watermarked && config.watermark) {
+      return {
+        kind: "render",
+        workerTask: {
+          type: "watermark",
+          file: item.file,
+          options: Object.assign({}, config.watermark, {
+            rotation: item.orientation ? item.orientation.rotation : 0,
+            mirror: item.orientation ? !!item.orientation.mirror : false
+          })
+        }
+      };
+    }
+    return { kind: "copy", blob: item.file };
+  }
+
+  async function runScatterJob(job) {
+    const data = job.data || {};
+    const dest = data.dest;
+    const items = data.items || [];
+    const config = data.config || {};
+    const total = items.length;
+    job.total = total;
+    job.done = 0;
+    const tasks = items.map((item) => scatterTaskFor(item, config));
+    const needPool = tasks.some((item) => item.kind === "render");
+    const pool = needPool
+      ? createExportWorkerPool(chooseWorkerCount(estimateMaxMegapixels(items)))
+      : null;
+    job.engine = needPool ? (pool ? "worker" : "main") : "copy";
+    job.workers = pool ? pool.size : 0;
+    job.cancel = () => {
+      if (pool) pool.terminate();
+    };
+    const used = new Set();
+    const dirCache = new Map();
+    async function getDir(sub) {
+      if (!sub) return dest;
+      if (dirCache.has(sub)) return dirCache.get(sub);
+      const dir = await dest.getDirectoryHandle(sub, { create: true });
+      dirCache.set(sub, dir);
+      return dir;
+    }
+    const started = new Array(total);
+    const windowSize = (pool ? pool.size : 1) + 2;
+    let nextStart = 0;
+    function startNext() {
+      while (nextStart < total && nextStart - job.done < windowSize && !job.cancelRequested) {
+        const idx = nextStart;
+        nextStart += 1;
+        const t = tasks[idx];
+        if (t.kind === "copy") {
+          started[idx] = Promise.resolve({
+            ok: true,
+            blob: t.blob,
+            ext: t.ext || "",
+            copiedFallback: !!t.copiedFallback
+          });
+        } else {
+          started[idx] = runExportTask(t.workerTask, pool).then(
+            (res) => ({
+              ok: true,
+              blob: res.blob,
+              ext: res.ext || ".jpg",
+              copiedFallback: false
+            }),
+            (err) => ({ ok: false, error: err && err.message ? err.message : String(err) })
+          );
+        }
+      }
+    }
+    try {
+      for (let i = 0; i < total; i += 1) {
+        startNext();
+        if (job.cancelRequested) break;
+        const item = items[i];
+        const t = tasks[i];
+        let res = null;
+        try {
+          res = await started[i];
+        } catch (err) {
+          res = { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+        if (job.cancelRequested) break;
+        if (!res || !res.ok) {
+          if (t.kind === "render" && t.fallbackBlob) {
+            res = {
+              ok: true,
+              blob: t.fallbackBlob,
+              ext: t.fallbackExt || "",
+              copiedFallback: true
+            };
+          } else {
+            job.failures.push(item.name + "：" + ((res && res.error) || "导出失败"));
+            job.done = i + 1;
+            scheduleTaskDock();
+            continue;
+          }
+        }
+        try {
+          if (res.copiedFallback) job.fallback += 1;
+          const extension = res.ext || (item.ext ? "." + item.ext : "");
+          const prepared = {
+            blob: res.blob,
+            name: exportFileName({ name: item.name }, i, extension, config)
+          };
+          const dir = await getDir(item.sub);
+          const finalName = await resolveExportName(
+            dir,
+            prepared,
+            used,
+            item.sub ? item.sub + "/" : "",
+            config.collision || "suffix"
+          );
+          if (!finalName) {
+            job.skipped += 1;
+          } else {
+            await writeBlob(dir, finalName, prepared.blob);
+            job.written += 1;
+            if (config.xmp && item.xmp) {
+              try {
+                await writeBlob(
+                  dir,
+                  F.baseName(finalName) + ".xmp",
+                  new Blob([item.xmp], { type: "application/rdf+xml" })
+                );
+                job.sidecars += 1;
+              } catch (err) {
+                job.failures.push(item.name + "（XMP）：" + (err && err.message ? err.message : err));
+              }
+            }
+          }
+        } catch (err) {
+          job.failures.push(item.name + "：" + (err && err.message ? err.message : err));
+          if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
+            job.cancelRequested = true;
+            break;
+          }
+        }
+        job.done = i + 1;
+        scheduleTaskDock();
+        if (i % 4 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    } finally {
+      if (pool) pool.terminate();
+      job.summary =
+        (job.written ? "已导出 " + job.written + " 张" : "没有文件写入") +
+        (job.sidecars ? " · " + job.sidecars + " 个 XMP" : "") +
+        (job.fallback ? " · " + job.fallback + " 张原件复制" : "") +
+        (job.skipped ? " · 跳过 " + job.skipped + " 张" : "") +
+        (job.failures.length ? " · " + job.failures.length + " 个失败" : "");
+      scheduleTaskDock();
+    }
+  }
+
+  async function runCollageJob(job) {
+    const data = job.data || {};
+    const dest = data.dest;
+    const groups = data.groups || [];
+    const config = data.config || {};
+    const total = groups.length;
+    job.total = total;
+    job.done = 0;
+    const allItems = [];
+    for (const group of groups) {
+      for (const item of group.items) allItems.push({ width: item.width, height: item.height });
+    }
+    const pool = createExportWorkerPool(
+      Math.min(3, chooseWorkerCount(estimateMaxMegapixels(allItems)))
+    );
+    job.engine = pool ? "worker" : "main";
+    job.workers = pool ? pool.size : 0;
+    job.cancel = () => {
+      if (pool) pool.terminate();
+    };
+    const used = new Set();
+    const started = new Array(total);
+    const windowSize = (pool ? pool.size : 1) + 2;
+    let nextStart = 0;
+    function startNext() {
+      while (nextStart < total && nextStart - job.done < windowSize && !job.cancelRequested) {
+        const idx = nextStart;
+        nextStart += 1;
+        const group = groups[idx];
+        const task = {
+          type: "collage",
+          items: group.items.map((item) => ({
+            blob: item.file,
+            rotation: item.rotation,
+            mirror: item.mirror
+          })),
+          options: {
+            format: config.format,
+            maxEdge: config.maxEdge,
+            quality: config.quality,
+            columns: group.columns,
+            gapPct: config.gapPct,
+            background: config.background,
+            fit: config.fit,
+            watermark: config.watermark
+          }
+        };
+        started[idx] = runExportTask(task, pool).then(
+          (res) => ({ ok: true, blob: res.blob, ext: res.ext || ".jpg" }),
+          (err) => ({ ok: false, error: err && err.message ? err.message : String(err) })
+        );
+      }
+    }
+    try {
+      for (let i = 0; i < total; i += 1) {
+        startNext();
+        if (job.cancelRequested) break;
+        const res = await started[i];
+        if (job.cancelRequested) break;
+        if (!res || !res.ok) {
+          job.failures.push("拼图 " + (i + 1) + "：" + ((res && res.error) || "导出失败"));
+        } else {
+          try {
+            const ext =
+              res.ext ||
+              (config.format === "png" ? ".png" : config.format === "webp" ? ".webp" : ".jpg");
+            const desired = "拼图_" + pad(i + 1, 2) + ext;
+            const finalName = await resolveExportName(
+              dest,
+              { name: desired },
+              used,
+              "",
+              config.collision || "suffix"
+            );
+            if (!finalName) {
+              job.skipped += 1;
+            } else {
+              await writeBlob(dest, finalName, res.blob);
+              job.written += 1;
+            }
+          } catch (err) {
+            job.failures.push("拼图 " + (i + 1) + "：" + (err && err.message ? err.message : err));
+            if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
+              job.cancelRequested = true;
+              break;
+            }
+          }
+        }
+        job.done = i + 1;
+        scheduleTaskDock();
+      }
+    } finally {
+      if (pool) pool.terminate();
+      const photoCount = groups.reduce((sum, group) => sum + group.items.length, 0);
+      job.summary =
+        (job.written
+          ? job.written + " 张拼图已写入（共 " + photoCount + " 张照片）"
+          : "没有拼图写入") +
+        (job.skipped ? " · 跳过 " + job.skipped + " 张" : "") +
+        (job.failures.length ? " · " + job.failures.length + " 个失败" : "");
+      scheduleTaskDock();
+    }
+  }
+
+  async function runProjectJob(job) {
+    const data = job.data || {};
+    const root = data.root;
+    const selectionDir = data.selectionDir || "";
+    const groups = data.groups || [];
+    const config = data.config || data;
+    const failures = job.failures;
+    const groupStates = [];
+    let madeFolders = 0;
+    for (const group of groups) {
+      const state = { dir: null, used: new Set() };
+      try {
+        let dir = await root.getDirectoryHandle(group.folderName, { create: true });
+        if (selectionDir) dir = await dir.getDirectoryHandle(selectionDir, { create: true });
+        state.dir = dir;
+        madeFolders += 1;
+      } catch (err) {
+        failures.push(
+          group.folderName + "：无法创建文件夹（" + (err && err.message ? err.message : err) + "）"
+        );
+      }
+      groupStates.push(state);
+    }
+    const flat = [];
+    for (let gi = 0; gi < groups.length; gi += 1) {
+      for (const item of groups[gi].files) flat.push({ gi: gi, item: item });
+    }
+    job.total = flat.length || job.total;
+    job.done = 0;
+    const tasks = flat.map((entry) => projectTaskFor(entry.item, config));
+    const needPool = tasks.some((item) => item.kind === "render");
+    const pool = needPool
+      ? createExportWorkerPool(
+          chooseWorkerCount(estimateMaxMegapixels(flat.map((entry) => entry.item)))
+        )
+      : null;
+    job.engine = needPool ? (pool ? "worker" : "main") : "copy";
+    job.workers = pool ? pool.size : 0;
+    job.cancel = () => {
+      if (pool) pool.terminate();
+    };
+    const started = new Array(flat.length);
+    const windowSize = (pool ? pool.size : 1) + 2;
+    let nextStart = 0;
+    function startNext() {
+      while (nextStart < flat.length && nextStart - job.done < windowSize && !job.cancelRequested) {
+        const idx = nextStart;
+        nextStart += 1;
+        const t = tasks[idx];
+        if (t.kind === "copy") {
+          started[idx] = Promise.resolve({ ok: true, blob: t.blob, ext: "" });
+        } else {
+          started[idx] = runExportTask(t.workerTask, pool).then(
+            (res) => ({ ok: true, blob: res.blob, ext: res.ext || "" }),
+            (err) => ({ ok: false, error: err && err.message ? err.message : String(err) })
+          );
+        }
+      }
+    }
+    try {
+      for (let i = 0; i < flat.length; i += 1) {
+        startNext();
+        if (job.cancelRequested) break;
+        const entry = flat[i];
+        const item = entry.item;
+        const state = groupStates[entry.gi];
+        const res = await started[i];
+        if (job.cancelRequested) break;
+        if (!state.dir) {
+          job.done = i + 1;
+          scheduleTaskDock();
+          continue;
+        }
+        if (!res || !res.ok) {
+          failures.push(item.name + "：" + ((res && res.error) || "导出失败"));
+          job.done = i + 1;
+          scheduleTaskDock();
+          continue;
+        }
+        try {
+          let desired = item.name;
+          if (item.watermarked) {
+            const ext =
+              res.ext ||
+              (config.format === "png" ? ".png" : config.format === "webp" ? ".webp" : ".jpg");
+            desired = F.baseName(item.name) + ext;
+          }
+          const finalName = await resolveExportName(
+            state.dir,
+            { name: desired },
+            state.used,
+            "",
+            config.dupPolicy || "suffix"
+          );
+          if (!finalName) {
+            job.skipped += 1;
+          } else {
+            if (await fileExists(state.dir, finalName)) job.overwritten += 1;
+            await writeBlob(state.dir, finalName, res.blob);
+            job.written += 1;
+          }
+        } catch (err) {
+          failures.push(item.name + "：" + (err && err.message ? err.message : err));
+          if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
+            job.cancelRequested = true;
+            break;
+          }
+        }
+        job.done = i + 1;
+        scheduleTaskDock();
+        if (i % 4 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    } finally {
+      if (pool) pool.terminate();
+      job.summary =
+        job.written +
+        " 个文件已写入 " +
+        madeFolders +
+        " 个客户文件夹" +
+        (job.skipped ? " · 跳过 " + job.skipped + " 个" : "") +
+        (job.overwritten ? " · 覆盖 " + job.overwritten + " 个" : "") +
+        (selectionDir ? "（" + selectionDir + "）" : "") +
+        (failures.length ? " · " + failures.length + " 个失败" : "");
+      scheduleTaskDock();
+    }
+  }
+
+  function enqueueExportJob(spec) {
+    const job = {
+      id: "job_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+      seq: exportQueue.nextSeq++,
+      kind: spec.kind || "export",
+      title: spec.title || "导出",
+      detail: spec.detail || "",
+      status: "queued",
+      total: Number(spec.total) || 0,
+      done: 0,
+      written: 0,
+      skipped: 0,
+      overwritten: 0,
+      fallback: 0,
+      sidecars: 0,
+      failures: [],
+      cancelRequested: false,
+      data: spec.data || {},
+      run: spec.run,
+      summary: "",
+      cancel: null,
+      startedAt: 0,
+      endedAt: 0
+    };
+    exportQueue.jobs.push(job);
+    trimExportJobs();
+    renderTaskDock();
+    pumpExportQueue();
+    return job;
+  }
+
+  function trimExportJobs() {
+    const finished = exportQueue.jobs.filter(
+      (job) => job.status === "done" || job.status === "cancelled" || job.status === "failed"
+    );
+    while (finished.length > 30) {
+      const old = finished.shift();
+      const idx = exportQueue.jobs.indexOf(old);
+      if (idx >= 0) exportQueue.jobs.splice(idx, 1);
+    }
+  }
+
+  function activeExportJobs() {
+    return exportQueue.jobs.filter((job) => job.status === "running" || job.status === "queued");
+  }
+
+  async function pumpExportQueue() {
+    if (exportQueue.running) return;
+    const next = exportQueue.jobs.find((job) => job.status === "queued");
+    if (!next) {
+      scheduleTaskDock();
+      return;
+    }
+    exportQueue.running = next;
+    next.status = "running";
+    next.startedAt = Date.now();
+    renderTaskDock();
+    try {
+      if (typeof next.run === "function") await next.run(next);
+      else throw new Error("任务没有可执行的步骤");
+      if (next.cancelRequested) next.status = "cancelled";
+      else if (!next.written && next.failures.length) next.status = "failed";
+      else next.status = "done";
+    } catch (err) {
+      if (next.cancelRequested) {
+        next.status = "cancelled";
+      } else {
+        next.status = "failed";
+        if (err && err.message) next.failures.push(err.message);
+      }
+    } finally {
+      next.endedAt = Date.now();
+      next.cancel = null;
+      exportQueue.running = null;
+      finishExportJobToast(next);
+      renderTaskDock();
+      pumpExportQueue();
+    }
+  }
+
+  function cancelExportJob(job) {
+    if (!job) return;
+    if (job.status === "queued") {
+      job.status = "cancelled";
+      job.cancelRequested = true;
+      job.endedAt = Date.now();
+      renderTaskDock();
+      return;
+    }
+    if (job.status === "running") {
+      job.cancelRequested = true;
+      if (typeof job.cancel === "function") {
+        try {
+          job.cancel();
+        } catch (err) {
+          /* ignore */
+        }
+      }
+      renderTaskDock();
+    }
+  }
+
+  function finishExportJobToast(job) {
+    if (job.status === "cancelled") {
+      toast(
+        "已停止导出任务 #" +
+          job.seq +
+          (job.written ? "（已写入 " + job.written + " 个文件）" : "") +
+          "。",
+        "success",
+        3000
+      );
+    } else if (job.status === "failed") {
+      toast(
+        "任务 #" + job.seq + " 失败：" + (job.failures[0] || job.summary || "导出没有完成"),
+        "error",
+        4800
+      );
+    } else if (job.status === "done") {
+      toast(
+        job.summary || "任务 #" + job.seq + " 导出完成。",
+        job.failures.length ? "error" : "success",
+        3800
+      );
+    }
+  }
+
+  function scheduleTaskDock() {
+    if (exportQueue.renderTimer) return;
+    exportQueue.renderTimer = window.setTimeout(() => {
+      exportQueue.renderTimer = 0;
+      renderTaskDock();
+    }, 60);
+  }
+
+  function renderTaskRowHtml(job) {
+    const frac = job.total
+      ? Math.min(1, job.done / job.total)
+      : job.status === "done"
+        ? 1
+        : 0;
+    const statusLabel =
+      job.status === "queued"
+        ? "排队中"
+        : job.status === "running"
+          ? "导出中" + (job.total ? " " + job.done + "/" + job.total : "")
+          : job.status === "done"
+            ? job.failures.length
+              ? "完成（" + job.failures.length + " 个失败）"
+              : "完成"
+            : job.status === "cancelled"
+              ? "已停止"
+              : "失败";
+    const stateClass =
+      job.status === "done"
+        ? " task-row-state-ok"
+        : job.status === "failed"
+          ? " task-row-state-error"
+          : "";
+    const subParts = [];
+    if (job.detail) subParts.push(job.detail);
+    if (job.written) subParts.push("已写入 " + job.written);
+    if (job.skipped) subParts.push("跳过 " + job.skipped);
+    if (job.overwritten) subParts.push("覆盖 " + job.overwritten);
+    if (job.fallback) subParts.push("原件复制 " + job.fallback);
+    if (job.summary && job.status !== "running") subParts.push(job.summary);
+    const actions = [];
+    if (job.status === "running" || job.status === "queued") {
+      actions.push(
+        '<button type="button" class="text-btn" data-job-cancel="' +
+          F.escapeHtml(job.id) +
+          '">' +
+          (job.status === "queued" ? "取消排队" : "停止") +
+          "</button>"
+      );
+    }
+    const errors =
+      job.failures && job.failures.length
+        ? '<div class="task-row-errors">' +
+          F.escapeHtml(
+            job.failures.slice(0, 3).join("\n") +
+              (job.failures.length > 3 ? "\n…还有 " + (job.failures.length - 3) + " 个" : "")
+          ) +
+          "</div>"
+        : "";
+    return (
+      '<div class="task-row' +
+      (job.status === "running" ? " is-running" : "") +
+      '" data-job="' +
+      F.escapeHtml(job.id) +
+      '">' +
+      '<div class="task-row-main"><span class="task-row-seq">#' +
+      job.seq +
+      '</span><span class="task-row-title">' +
+      F.escapeHtml(job.title) +
+      "</span></div>" +
+      '<span class="task-row-status' +
+      stateClass +
+      '">' +
+      statusLabel +
+      "</span>" +
+      (subParts.length
+        ? '<div class="task-row-sub">' + F.escapeHtml(subParts.join(" · ")) + "</div>"
+        : "") +
+      '<div class="task-row-bar"><span style="width:' +
+      Math.round(frac * 100) +
+      '%"></span></div>' +
+      (actions.length ? '<div class="task-row-actions">' + actions.join("") + "</div>" : "") +
+      errors +
+      "</div>"
+    );
+  }
+
+  function renderTaskDock() {
+    if (!el.taskDock) return;
+    const jobs = exportQueue.jobs;
+    if (!jobs.length) {
+      el.taskDock.hidden = true;
+      return;
+    }
+    el.taskDock.hidden = false;
+    const running = jobs.find((job) => job.status === "running") || null;
+    const queued = jobs.filter((job) => job.status === "queued");
+    const failed = jobs.some((job) => job.status === "failed" || (job.failures && job.failures.length));
+    el.taskDock.classList.toggle("is-running", !!running);
+    el.taskDock.classList.toggle("has-error", !running && failed);
+    if (running) {
+      el.taskDockTitle.textContent = "任务 #" + running.seq + " · " + running.title;
+      const frac = running.total ? Math.min(1, running.done / running.total) : 0;
+      el.taskDockSub.textContent =
+        (running.total ? running.done + " / " + running.total : "处理中") +
+        (queued.length ? " · 后面还排着 " + queued.length + " 个任务" : "");
+      el.taskDockBar.style.width = Math.round(frac * 100) + "%";
+      el.taskDockStop.hidden = false;
+      el.taskDockStop.disabled = false;
+    } else if (queued.length) {
+      el.taskDockTitle.textContent = "排队中";
+      el.taskDockSub.textContent = "有 " + queued.length + " 个导出任务等待执行";
+      el.taskDockBar.style.width = "0%";
+      el.taskDockStop.hidden = true;
+    } else {
+      const doneCount = jobs.filter((job) => job.status === "done").length;
+      const cancelledCount = jobs.filter((job) => job.status === "cancelled").length;
+      const failedCount = jobs.filter((job) => job.status === "failed").length;
+      el.taskDockTitle.textContent = "后台导出";
+      el.taskDockSub.textContent =
+        "已完成 " +
+        doneCount +
+        (cancelledCount ? " · 已停止 " + cancelledCount : "") +
+        (failedCount ? " · 失败 " + failedCount : "") +
+        "（点击查看）";
+      el.taskDockBar.style.width = "100%";
+      el.taskDockStop.hidden = true;
+    }
+    el.taskDockBody.hidden = !exportQueue.expanded;
+    el.taskDockSummary.setAttribute("aria-expanded", exportQueue.expanded ? "true" : "false");
+    el.taskDockToggle.textContent = exportQueue.expanded ? "▾" : "▴";
+    el.taskDockToggle.setAttribute("aria-expanded", exportQueue.expanded ? "true" : "false");
+    if (el.taskList) {
+      el.taskList.innerHTML = exportQueue.expanded
+        ? jobs
+            .slice()
+            .reverse()
+            .map((job) => renderTaskRowHtml(job))
+            .join("")
+        : "";
+    }
+    if (el.taskCancelAll) el.taskCancelAll.disabled = !running && !queued.length;
+    if (el.taskClearDone) {
+      el.taskClearDone.disabled = !jobs.some(
+        (job) => job.status !== "running" && job.status !== "queued"
+      );
+    }
   }
 
   function beginExportRun(title, sub) {
@@ -10256,6 +11435,10 @@ const RECENT_HUB_MAX = 5;
       return;
     }
     if (!("showDirectoryPicker" in window)) {
+      if (ex.mode === "collage") {
+        toast("拼图导出需要 Chrome / Edge 的文件夹写入能力。", "error", 4200);
+        return;
+      }
       runZipExport(photos);
       return;
     }
@@ -10268,6 +11451,16 @@ const RECENT_HUB_MAX = 5;
       });
     } catch (err) {
       if (err && err.name === "AbortError") return;
+      if (ex.mode === "collage") {
+        toast(
+          "无法打开目标文件夹" +
+            (err && err.message ? "：" + err.message : "") +
+            "，拼图导出没有启动。",
+          "error",
+          4800
+        );
+        return;
+      }
       toast(
         "无法打开目标文件夹" +
           (err && err.message ? "：" + err.message : "") +
@@ -10302,13 +11495,47 @@ const RECENT_HUB_MAX = 5;
         policy = "suffix";
       }
     }
-    runDirectoryExport(dest, photos, policy).catch((err) => {
-      finishExportRun({
-        ok: false,
-        title: "导出失败",
-        sub: err && err.message ? err.message : String(err)
+    if (ex.mode === "collage") {
+      const data = buildCollageJobData(photos, dest, policy);
+      const layoutText =
+        ex.collage.layout === "pair"
+          ? "并列 · 每 2 张一张"
+          : "序列 · " +
+            ex.collage.columns +
+            " 列" +
+            (Number(ex.collage.per) ? " · 每张 " + ex.collage.per + " 张" : " · 全部拼一张");
+      const job = enqueueExportJob({
+        kind: "collage",
+        title: "拼图导出",
+        detail: layoutText + " · " + photos.length + " 张照片",
+        total: data.groups.length,
+        data: data,
+        run: runCollageJob
       });
+      closeExport();
+      toast(
+        "已加入后台任务 #" + job.seq + "（拼图导出，共 " + data.groups.length + " 张）",
+        "success",
+        3600
+      );
+      return;
+    }
+    const data = buildScatterJobData(photos, dest, policy);
+    const job = enqueueExportJob({
+      kind: "scatter",
+      title: "散片导出",
+      detail:
+        photos.length +
+        " 张 · " +
+        (ex.mode === "copy"
+          ? "复制原图"
+          : ex.mode.toUpperCase() + (ex.size ? " · 长边 " + ex.size : " · 原图尺寸")),
+      total: photos.length,
+      data: data,
+      run: runScatterJob
     });
+    closeExport();
+    toast("已加入后台任务 #" + job.seq + "（散片导出，共 " + photos.length + " 张）", "success", 3600);
   }
 
   function exportSelectionFromInspector() {
@@ -11338,10 +12565,65 @@ const RECENT_HUB_MAX = 5;
     });
     el.exportMode.addEventListener("click", (event) => {
       const btn = event.target.closest("button[data-mode]");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       ex.mode = btn.dataset.mode;
       updateExportUI();
     });
+    if (el.collageOptions) {
+      el.collageLayout.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-layout]");
+        if (!btn) return;
+        ex.collage.layout = btn.dataset.layout === "sequence" ? "sequence" : "pair";
+        savePrefs();
+        updateExportUI();
+      });
+      el.collageFit.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-fit]");
+        if (!btn) return;
+        ex.collage.fit = btn.dataset.fit === "cover" ? "cover" : "contain";
+        savePrefs();
+        updateExportUI();
+      });
+      el.collageFormat.addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-format]");
+        if (!btn) return;
+        ex.collage.format =
+          btn.dataset.format === "png" ? "png" : btn.dataset.format === "webp" ? "webp" : "jpeg";
+        savePrefs();
+        updateExportUI();
+      });
+      if (el.collageColumns) {
+        el.collageColumns.addEventListener("change", () => {
+          ex.collage.columns = F.clamp(Math.round(Number(el.collageColumns.value) || 2), 1, 6);
+          savePrefs();
+          updateExportUI();
+        });
+      }
+      if (el.collagePer) {
+        el.collagePer.addEventListener("change", () => {
+          ex.collage.per = Math.max(0, Math.round(Number(el.collagePer.value) || 0));
+          savePrefs();
+          updateExportUI();
+        });
+      }
+      if (el.collageGap) {
+        el.collageGap.addEventListener("input", () => {
+          ex.collage.gap = F.clamp(Number(el.collageGap.value) || 0, 0, 12);
+          if (el.collageGapVal) el.collageGapVal.textContent = ex.collage.gap + "%";
+          savePrefs();
+          updateExportSummary();
+        });
+      }
+      if (el.collageBg) {
+        el.collageBg.addEventListener("change", () => {
+          const value = el.collageBg.value;
+          ex.collage.background =
+            value === "black" || value === "transparent" ? value : "white";
+          savePrefs();
+          updateExportSummary();
+        });
+      }
+    }
     el.exportNaming.addEventListener("change", () => {
       ex.naming = el.exportNaming.value;
       updateExportUI();
@@ -11588,6 +12870,40 @@ const RECENT_HUB_MAX = 5;
     document.addEventListener("dragover", onDragOver);
     document.addEventListener("dragleave", onDragLeave);
     document.addEventListener("drop", onDrop);
+    if (el.taskDock) {
+      const toggleTaskList = () => {
+        exportQueue.expanded = !exportQueue.expanded;
+        renderTaskDock();
+      };
+      el.taskDockSummary.addEventListener("click", toggleTaskList);
+      el.taskDockToggle.addEventListener("click", toggleTaskList);
+      el.taskDockStop.addEventListener("click", () => cancelExportJob(exportQueue.running));
+      el.taskClearDone.addEventListener("click", () => {
+        exportQueue.jobs = exportQueue.jobs.filter(
+          (job) => job.status === "running" || job.status === "queued"
+        );
+        renderTaskDock();
+      });
+      el.taskCancelAll.addEventListener("click", () => {
+        exportQueue.jobs.slice().forEach((job) => {
+          if (job.status === "running" || job.status === "queued") cancelExportJob(job);
+        });
+        renderTaskDock();
+      });
+      if (el.taskList) {
+        el.taskList.addEventListener("click", (event) => {
+          const btn = event.target.closest("button[data-job-cancel]");
+          if (!btn) return;
+          const job = exportQueue.jobs.find((item) => item.id === btn.dataset.jobCancel);
+          if (job) cancelExportJob(job);
+        });
+      }
+    }
+    window.addEventListener("beforeunload", (event) => {
+      if (!activeExportJobs().length) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
     window.addEventListener("pagehide", () => {
       flushPendingMarks();
     });
@@ -11693,6 +13009,11 @@ const RECENT_HUB_MAX = 5;
     deleteSelectedPacks: deleteSelectedPacks,
     packs: packs,
     closeLibrary: closeLibrary,
-    closeProjectExport: closeProjectExport
+    closeProjectExport: closeProjectExport,
+    exportJobs: exportQueue,
+    enqueueExportJob: enqueueExportJob,
+    cancelExportJob: cancelExportJob,
+    buildCollageGroups: buildCollageGroups,
+    runCollageJob: runCollageJob
   };
 })();

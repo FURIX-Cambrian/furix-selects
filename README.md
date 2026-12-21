@@ -6,7 +6,8 @@
 - **客户回传**：客户发来的编号（完整名 / 纯数字 / 后几位）匹配成 RAW，写进 `选图集/`
 - **交付与台账**：成品集对账、扁平 zip、年度单号、台账统计
 - **省空间**：交付包批量清理、按客户归档（校验后删原图、可恢复）
-- **散片 / 直出**：不建项目直接选片导出，可叠文字或 logo 水印
+- **散片 / 直出**：不建项目直接选片导出，可叠文字或 logo 水印；支持拼图导出（并列 / 序列，边距可调）
+- **后台导出**：导出变成有序后台任务（任务 #1、#2…），进度条 + 随时停止，期间可继续选片；解码 / 水印 / 编码在 Web Worker 池并行
 - **水印预设**：文字、logo 原图与位置等整套水印可存成多套预设，散片导出和按客户导出共用
 - **大图库**：虚拟滚动 + 缩略图按视口生成 + 磁盘缓存
 - **其它**：重复照片隐藏、旧项目接入、旋转翻转、EXIF 筛选
@@ -37,8 +38,9 @@ chmod +x 启动选片台.command 停止选片台.command
 ```
 index.html            界面
 styles.css            样式
-js/core.js            标记、筛选、XMP、ZIP、EXIF/RAW、图像与水印合成
+js/core.js            标记、筛选、XMP、ZIP、EXIF/RAW、图像与水印合成、拼图
 js/app.js             图库、项目、回传、交付、台账、归档等交互
+js/export-worker.js   后台导出 Worker（解码 / 水印 / 拼图 / 编码）
 demo/                 示例图库
 launcher.ps1 / stop.ps1           Windows 启动器
 updater.ps1 / updater.sh          更新器（下载 FURIX.zip 并覆盖程序文件）
@@ -73,7 +75,7 @@ git add -A && git commit -m "改了什么" && git push
 
 ## 版本
 
-当前 **v3.17**。完整历史见 `使用说明.md` 末尾。
+当前 **v3.18**。完整历史见 `使用说明.md` 末尾。
 
 ## 说明
 
@@ -84,7 +86,7 @@ git add -A && git commit -m "改了什么" && git push
 打标签即触发 GitHub Actions，自动打包并挂到 Release：
 
 ```bash
-git tag v3.17 && git push --tags
+git tag v3.18 && git push --tags
 ```
 
-产物是 `FURIX-v3.17.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。
+产物是 `FURIX-v3.18.zip`（不含 `.github/`、`tests/`、`.server.*`），同时附带固定名字的 `FURIX.zip` 和 `version.txt` 供自动更新使用。打标签前先确认根目录 `VERSION` 文件与标签一致（Actions 会校验，不一致直接失败）。

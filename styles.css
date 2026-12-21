@@ -5436,3 +5436,263 @@ input[type="range"]::-moz-range-thumb {
 .input-label select:disabled {
   cursor: not-allowed;
 }
+
+/* ============================================================
+   v3.18 后台导出任务面板 / 拼图选项
+   ============================================================ */
+
+#export-mode button[data-mode="collage"] {
+  grid-column: 1 / -1;
+}
+
+#collage-options .two-col {
+  margin-top: 8px;
+}
+
+#collage-options .seg {
+  margin-top: 4px;
+}
+
+#collage-options .input-label.is-disabled {
+  opacity: 0.38;
+}
+
+.task-dock {
+  position: fixed;
+  right: 18px;
+  bottom: 46px;
+  z-index: 95;
+  width: min(390px, calc(100vw - 24px));
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: #15161a;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+  color: var(--text);
+}
+
+.task-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 7px 11px;
+}
+
+.task-dock-summary {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.task-dock-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.task-dock-text strong {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-dock-text span {
+  overflow: hidden;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-dock-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5c6068;
+}
+
+.task-dock.is-running .task-dock-dot {
+  background: var(--gold);
+  box-shadow: 0 0 0 3px rgba(231, 196, 106, 0.16);
+}
+
+.task-dock.has-error .task-dock-dot {
+  background: #e0796a;
+}
+
+.task-dock-stop {
+  flex: none;
+  font-size: 10px;
+}
+
+.task-dock-toggle {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.task-dock-bar {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.task-dock-bar span {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: var(--gold);
+  transition: width 0.18s ease;
+}
+
+.task-dock-body {
+  border-top: 1px solid var(--line);
+  padding: 8px 10px 7px;
+}
+
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 230px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.task-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.task-row.is-running {
+  border-color: var(--gold-line);
+}
+
+.task-row-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-row-seq {
+  flex: none;
+  color: var(--gold);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.task-row-title {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row-status {
+  color: var(--faint);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.task-row-state-ok {
+  color: #8fc39a;
+}
+
+.task-row-state-error {
+  color: #e0796a;
+}
+
+.task-row-sub {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row-bar {
+  grid-column: 1 / -1;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.task-row-bar span {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: var(--gold);
+  transition: width 0.18s ease;
+}
+
+.task-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  grid-column: 1 / -1;
+}
+
+.task-row-actions .text-btn {
+  font-size: 9.5px;
+}
+
+.task-row-errors {
+  grid-column: 1 / -1;
+  color: #c98c7f;
+  font-size: 9px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.task-dock-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.task-dock-foot-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.task-dock-foot .text-btn {
+  font-size: 9.5px;
+}
+
+.task-dock-foot .text-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .task-dock {
+    right: 8px;
+    bottom: 48px;
+  }
+}
